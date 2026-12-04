@@ -8,8 +8,9 @@
 > octubre, §8 sumó el diagrama de capas del cliente, que pide la plantilla de la
 > memoria (#251). El 10 de noviembre, §10 cambió el certificado autofirmado
 > por el de HARICA (#213). Y el 22 de noviembre, para `v1.0`: §4, §10 y §12
-> llevan un diagrama «Hoy, en `v1.0`», y §1, §3, §6 y §7, una nota. Para los
-> requisitos,
+> llevan un diagrama «Hoy, en `v1.0`», y §1, §3, §6 y §7, una nota. Y el 3 de
+> diciembre, para `v1.1`, §12 lleva «Hoy, en `v1.1`»: el asistente en vivo, lo
+> único que cambia. Para los requisitos,
 > ver [`requisitos.md`](requisitos.md); para dónde vive cada cosa y con qué
 > criterio, [`estructura.md`](estructura.md).
 >
@@ -26,7 +27,8 @@
 > §12, y el del 4 de septiembre de 2026 en §3 y §6—, con la regla de #193: el
 > anterior no se toca si quedó desfasado por un cambio posterior, y se corrige
 > sólo si ya estaba mal al dibujarse. Los «Hoy, en `v1.0`», igual: lo que no
-> tenía el de `v0.8`, o, en §4, el del 5 de septiembre de 2026.
+> tenía el de `v0.8`, o, en §4, el del 5 de septiembre de 2026. Y el «Hoy, en
+> `v1.1`» de §12, lo que no tenía el de `v1.0`.
 >
 > **Formato.** Los diagramas de flujo van en **Mermaid**: GitHub los renderiza,
 > viven junto al texto y se revisan en el diff de una pull request. Los dos SVG
@@ -1164,7 +1166,7 @@ ficheros de dos lenguajes distintos:
 El plano se declaró el 2026-09-23, antes de escribir una línea del agente, y se
 contrastó con lo construido al cerrar H5 (#193). Va primero tal como se dibujó;
 debajo, lo construido, qué se desvió y por qué, qué fue de lo que el plano
-dejaba sin decidir y, al final, cómo está hoy, en `v0.8`.
+dejaba sin decidir y, al final, cómo está hoy, en `v1.1`.
 
 ### El plano (23 sep 2026)
 
@@ -1477,7 +1479,7 @@ vacía. Medido en la A40, con 40 conversaciones con historial sin el arreglo y
 40 con él: vacías 5 → 2, fallidas 2 → 0, y la espera más larga, de 313 a
 117 s.*
 
-### Hoy, en `v1.0`
+### En `v1.0` (22 nov 2026)
 
 ```mermaid
 sequenceDiagram
@@ -1556,6 +1558,104 @@ demostración, que sólo narra si el prompt y lo que devuelven las herramientas
 son los de la grabación, y si no, lo dice con una frase fija. La pantalla lo
 avisa siempre. Las 14 herramientas se declaran además de sólo lectura
 (`readOnlyHint`, #269), algo que no llega al modelo.*
+
+### Hoy, en `v1.1`
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SPA as SPA · asistente
+    participant API as FastAPI
+    participant TRA as trabajos en memoria
+    participant AGT as agente
+    participant MCP as servidor MCP
+    participant LLM as Ollama, o la grabación
+
+    Note over SPA,LLM: HOY, en v1.1. En verde, lo que no tenía el de v1.0.
+    SPA->>API: GET /agent
+    API->>LLM: pregunta si el modelo está
+    LLM-->>API: su versión y sus modelos, o la conexión rechazada al instante
+    API-->>SPA: disponibilidad, ficha, prompt,<br/>tope del historial y si es una grabación
+    SPA->>SPA: recorta el historial al tope,<br/>con los nombres de las herramientas
+    SPA->>API: POST /chat con el mensaje y el historial
+    API->>LLM: pregunta si el modelo está
+    LLM-->>API: si está, y si tiene el modelo
+    API->>TRA: crea el trabajo, en cola<br/>si hay otro en marcha
+    TRA-->>API: el trabajo y su id,<br/>o que la cola está llena
+    Note over SPA,API: 503 sin modelo o con la cola llena,<br/>y 422 si el historial pasa del tope
+    API-->>SPA: 202 con el id del trabajo, al instante
+    par el agente trabaja
+        TRA->>TRA: espera su turno en la cola, en queued,<br/>y al tocarle pasa a running
+        TRA->>AGT: lanza el agente
+        AGT->>MCP: list_tools
+        MCP-->>AGT: el catálogo, 14 herramientas
+        AGT->>AGT: monta los turnos anteriores,<br/>con sus llamadas sin resultado, y un aviso
+        loop como mucho 6 vueltas
+            AGT->>LLM: mensajes, catálogo y 06-dato, razonando,<br/>num_ctx 16.384 y perfil preciso
+            Note over AGT,LLM: con un tope de 1.500 tokens de salida por vuelta
+            rect rgba(43, 138, 62, 0.15)
+                loop mientras escribe, en stream
+                    LLM-->>AGT: un trozo del razonamiento<br/>o de la respuesta
+                    AGT->>TRA: avisa del trozo: la vuelta en vivo<br/>suma el texto y cuenta los tokens
+                end
+                Note over AGT,LLM: la grabación no manda trozos:<br/>su respuesta llega de golpe
+            end
+            LLM-->>AGT: llamadas a herramientas, o el texto final
+            AGT->>TRA: anota la vuelta, con lo que pidió,<br/>sus tokens y su tiempo
+            alt el modelo pide herramientas
+                AGT->>MCP: call_tool, una por cada llamada
+                MCP-->>AGT: resultado estructurado, o la frase<br/>pública de su fallo, también<br/>si el servidor no responde
+                AGT->>TRA: anota la llamada y su resultado<br/>entero en la traza
+                Note over AGT,LLM: al modelo vuelve con las cifras a tres decimales
+            else responde con texto entero
+                Note over AGT,LLM: sale del bucle, con la respuesta
+            else vacía o cortada por el tope
+                AGT->>AGT: si no se la pidió ya y quedan vueltas,<br/>añade un mensaje que le pide la respuesta
+                Note over AGT,LLM: y vuelve al bucle, o sale como vacía
+            end
+        end
+        AGT-->>TRA: el resultado, answered, empty_answer,<br/>max_rounds o failed
+        TRA->>TRA: lo guarda y da el trabajo por terminado
+    and la SPA escucha sus eventos
+        rect rgba(43, 138, 62, 0.15)
+            SPA->>API: GET /chat/id/events
+            API-->>SPA: job, con el ChatJob entero
+            loop hasta que el trabajo termine
+                TRA-->>API: avisa de cada cambio
+                alt cambia el estado o hay un paso nuevo
+                    API-->>SPA: job, con la traza<br/>y el SignalResult de cada señal
+                else el modelo escribe
+                    API-->>SPA: live, sólo la vuelta en curso,<br/>como mucho uno cada 100 ms
+                end
+            end
+            API-->>SPA: job con done, y cierra
+            Note over SPA,API: cada 15 s sin novedades, un ping. Si los eventos<br/>fallan antes de done, la SPA sondea cada 2 s, como en v1.0
+        end
+    end
+    Note over SPA,TRA: las tarjetas se pintan con el SignalResult de la traza, no con el texto del modelo
+```
+
+*En verde, lo que el de `v1.0` no tenía: el asistente **en vivo**. Hasta
+`v1.0`, durante los 13–36 s de una conversación sólo se veía una línea de
+espera, y la respuesta aparecía de golpe al final. Ahora, mientras el modelo
+razona, la pantalla cuenta los tokens que lleva, y la respuesta se va
+escribiendo. El texto del razonamiento no se enseña: no está verificado, y a
+veces trae cifras inventadas. Las tarjetas siguen saliendo de la traza (R13.4).*
+
+*Las decisiones, con el porqué en el diario:*
+
+- *El modelo va **en stream sólo si alguien escucha** (`al_trozo`): sin oyente,
+  la llamada a Ollama es la de antes, así que los guiones de `spikes/` miden lo
+  mismo. Con oyente devuelve la misma respuesta, con las mismas frases públicas
+  si falla.*
+- ***SSE y no WebSocket**: el navegador sólo escucha. El argumento de H1 contra
+  SSE, que dejaba la ruta fuera del contrato generado, ya no vale: FastAPI la
+  publica como `text/event-stream`, y lo que lleva cada evento son componentes
+  del contrato (`ChatJob` y `LiveRound`).*
+- ***`live` va también en `GET /chat/{id}`**: quien sondea ve lo mismo, y el
+  sondeo se queda como respaldo si los eventos fallan (un proxy, la red, un 429).*
+- *Con la grabación (`compose.grabado.yaml`), la respuesta llega de golpe, como
+  en `v1.0`: no se simula que se escribe.*
 
 ## Los diagramas de la Fase A
 

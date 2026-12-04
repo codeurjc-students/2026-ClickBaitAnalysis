@@ -44,6 +44,7 @@ from backend.core.mcp import session as mcp_session
 from backend.core.mcp import tools as mcp_tools
 from backend.core.models import ToolResult
 from backend.integrations.llm.base import (
+    AlTrozo,
     Disponibilidad,
     Herramienta,
     LLMBackend,
@@ -162,12 +163,19 @@ class ModeloGuionado(LLMBackend):
         tools: list[Herramienta],
         *,
         think: bool = False,
+        al_trozo: AlTrozo | None = None,
     ) -> ToolResult:
         # Una copia: el agente sigue añadiendo mensajes a la misma lista.
         self.conversaciones.append(copy.deepcopy(messages))
         self.catalogos.append(tools)
         self.razonar.append(think)
-        return self.respuestas.pop(0)
+        respuesta = self.respuestas.pop(0)
+        # En vivo, como Ollama: primero razona y después escribe, de un trozo.
+        if al_trozo is not None and respuesta.success:
+            al_trozo("", "razona")
+            if respuesta.data["content"]:
+                al_trozo(respuesta.data["content"], "")
+        return respuesta
 
     async def disponibilidad(self) -> Disponibilidad:
         return Disponibilidad("available", "El asistente está disponible.")
@@ -399,6 +407,24 @@ async def test_cada_paso_se_avisa_segun_ocurre(monkeypatch):
 
     assert avisos == [("model", 1), ("tool", 1), ("model", 2)]
     assert len(avisos) == len(resultado["steps"])
+
+
+@pytest.mark.asyncio
+async def test_cada_trozo_se_avisa_con_el_numero_de_su_vuelta(monkeypatch):
+    """El asistente en vivo: el agente pasa cada trozo con su vuelta y no sabe
+    quién escucha, como con `al_paso`."""
+    modelo = ModeloGuionado(_pide(("eco", {"texto": "hola"})), _responde("Hecho."))
+    trozos = []
+
+    async with mcp_en_proceso(monkeypatch):
+        await responder(
+            "Repite hola",
+            [],
+            _config(modelo),
+            al_texto=lambda *trozo: trozos.append(trozo),
+        )
+
+    assert trozos == [(1, "", "razona"), (2, "", "razona"), (2, "Hecho.", "")]
 
 
 @pytest.mark.asyncio

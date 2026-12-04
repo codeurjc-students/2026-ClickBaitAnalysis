@@ -309,7 +309,7 @@ Busca una noticia del New York Times sobre inteligencia artificial y dime si su 
 |---|---|---|
 | `gpu-sesion` pregunta antes de abrir | Otra persona está usando la GPU | No se abre. Plan B |
 | `/api/agent` no llega a `available`, o Asistente dice «Ahora mismo no se puede usar» | El modelo no está: Ollama o el túnel | Cerrar la sesión y abrirla una vez más. Si sigue igual, plan B |
-| Una respuesta tarda | El modelo razona antes de contestar. La pantalla dice en qué fase está y cuánto lleva, y al minuto avisa de que puede tardar un par | Seguir con «Sobre el asistente». Cada vuelta del modelo tiene un tope de 300 s; la conversación más larga medida con los arreglos de #208, 117 s |
+| Una respuesta tarda | El modelo razona antes de contestar. La pantalla dice en qué fase está —mientras razona, cuántos tokens lleva— y cuánto tiempo, y al minuto avisa de que puede tardar un par. Con las respuestas grabadas no hay contador: la respuesta llega de golpe | Seguir con «Sobre el asistente». Cada vuelta del modelo tiene un tope de 300 s; la conversación más larga medida con los arreglos de #208, 117 s |
 | «El asistente no escribió un resumen» | Una respuesta vacía | Nada: las tarjetas están, y son lo que cuenta |
 | El asistente termina con un error | Agotó el tiempo o falló una llamada | Repetir la pregunta, una vez |
 | Narra cifras sin ninguna tarjeta de señal | Se las ha inventado | Decirlo y cotejar el titular en Analizar (paso 7) |

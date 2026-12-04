@@ -38,6 +38,8 @@ export const ESPERA_LARGA_MS = 60_000;
 /** Cómo va una pregunta que todavía no ha terminado, para la línea de espera. */
 export interface Espera {
   fase: string;
+  /** Cuántos tokens lleva razonando la vuelta en curso; `null` si no razona. */
+  tokens: number | null;
   lleva: string;
   larga: boolean;
 }
@@ -50,13 +52,21 @@ export interface Espera {
  * lo que devolvió una herramienta— y cuánto lleva. El tiempo se mide con el
  * reloj LOCAL, del envío a la última lectura: con el `created_at` del servidor
  * se colaría la diferencia entre los dos relojes.
+ *
+ * Con la vuelta en vivo (`live`), la fase es ésa: cuántos tokens lleva
+ * razonando, y en cuanto escribe, que está escribiendo la respuesta.
  */
 export function esperaDe(intercambio: Intercambio): Espera {
   const pasos = intercambio.trabajo?.steps ?? [];
   const ultimo = pasos.at(-1);
+  const vivo = intercambio.trabajo?.live;
   const fase = !intercambio.trabajo
     ? 'Enviando la pregunta'
-    : ultimo?.kind === 'tool'
+    : vivo?.text
+      ? 'Escribiendo la respuesta'
+      : vivo
+        ? 'Razonando'
+        : ultimo?.kind === 'tool'
       ? 'Leyendo los resultados y decidiendo el siguiente paso'
       : ultimo?.kind === 'model'
         ? 'Consultando las herramientas'
@@ -64,6 +74,7 @@ export function esperaDe(intercambio: Intercambio): Espera {
   const transcurrido = Math.max(0, (intercambio.leidaEl ?? intercambio.enviadaEl) - intercambio.enviadaEl);
   return {
     fase,
+    tokens: vivo && !vivo.text ? vivo.thinking_tokens : null,
     lleva: duracionLegible(transcurrido),
     larga: transcurrido >= ESPERA_LARGA_MS,
   };
@@ -399,14 +410,18 @@ const ESTADOS_DEL_TRABAJO: readonly unknown[] = ['queued', 'running', 'done'];
 
 function esTrabajo(valor: unknown): boolean {
   if (!esObjeto(valor)) return false;
-  const { id, status, steps, result } = valor;
+  const { id, status, steps, result, live } = valor;
   return (
     typeof id === 'string' &&
     ESTADOS_DEL_TRABAJO.includes(status) &&
     Array.isArray(steps) &&
     steps.every(esPaso) &&
     (result === null ||
-      (esObjeto(result) && typeof result['status'] === 'string' && typeof result['answer'] === 'string'))
+      (esObjeto(result) && typeof result['status'] === 'string' && typeof result['answer'] === 'string')) &&
+    // Opcional: lo guardado antes de la vuelta en vivo no lo trae.
+    (live === undefined ||
+      live === null ||
+      (esObjeto(live) && typeof live['text'] === 'string' && typeof live['thinking_tokens'] === 'number'))
   );
 }
 

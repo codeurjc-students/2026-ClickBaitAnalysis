@@ -288,6 +288,135 @@ async def test_una_respuesta_inesperada_se_registra_y_no_se_publica():
     assert MARCA_DEL_SERVIDOR in fallo["respuesta"]
 
 
+# ----- En vivo: con `al_trozo`, `stream: True` -----
+
+
+def _ndjson(*lineas: dict) -> bytes:
+    return "".join(json.dumps(linea) + "\n" for linea in lineas).encode()
+
+
+def _trozo(content: str = "", thinking: str = "", **mas) -> dict:
+    mensaje = {"role": "assistant", "content": content, **mas}
+    if thinking:
+        mensaje["thinking"] = thinking
+    return {"message": mensaje, "done": False}
+
+
+def _final(done_reason: str = "stop") -> dict:
+    """La última línea: sin texto, con las medidas de `_respuesta_ollama`."""
+    return {**_respuesta_ollama(done_reason), "done": True}
+
+
+@pytest.mark.asyncio
+async def test_en_vivo_avisa_de_cada_trozo_y_devuelve_lo_mismo_que_entera():
+    recibidos: list[tuple[str, str]] = []
+    with respx.mock:
+        ruta = respx.post(f"{URL}/api/chat").mock(
+            side_effect=[
+                Response(
+                    200,
+                    content=_ndjson(
+                        _trozo(thinking="Hay que"),
+                        _trozo(thinking=" mirarlo."),
+                        _trozo("Es "),
+                        _trozo("clickbait."),
+                        _final(),
+                    ),
+                ),
+                Response(200, json=_respuesta_ollama(content="Es clickbait.")),
+            ]
+        )
+        en_vivo = await _cliente().chat(
+            [{"role": "user", "content": "?"}],
+            [],
+            al_trozo=lambda texto, razonamiento: recibidos.append(
+                (texto, razonamiento)
+            ),
+        )
+        entera = await _cliente().chat([{"role": "user", "content": "?"}], [])
+
+    assert json.loads(ruta.calls[0].request.content)["stream"] is True
+    assert recibidos == [
+        ("", "Hay que"),
+        ("", " mirarlo."),
+        ("Es ", ""),
+        ("clickbait.", ""),
+    ]
+    assert en_vivo.unwrap() == entera.unwrap()
+
+
+@pytest.mark.asyncio
+async def test_en_vivo_lee_las_llamadas_y_si_la_cortaron():
+    llamada = {
+        "function": {"name": "detect_clickbait_linear", "arguments": {"headline": "x"}}
+    }
+    with respx.mock:
+        respx.post(f"{URL}/api/chat").mock(
+            return_value=Response(
+                200,
+                content=_ndjson(_trozo(tool_calls=[llamada]), _final("length")),
+            )
+        )
+        resultado = await _cliente().chat(
+            [{"role": "user", "content": "?"}], [], al_trozo=lambda *_: None
+        )
+
+    respuesta = resultado.unwrap()
+    assert respuesta["tool_calls"] == [
+        {"name": "detect_clickbait_linear", "arguments": {"headline": "x"}}
+    ]
+    assert respuesta["cortada"] is True
+    assert respuesta["metrics"]["output_tokens"] == 12
+
+
+@pytest.mark.asyncio
+async def test_en_vivo_una_linea_de_error_se_registra_y_no_se_publica():
+    with respx.mock, capture_logs() as registrado:
+        respx.post(f"{URL}/api/chat").mock(
+            return_value=Response(
+                200, content=_ndjson(_trozo("Es"), {"error": MARCA_DEL_SERVIDOR})
+            )
+        )
+        resultado = await _cliente().chat(
+            [{"role": "user", "content": "?"}], [], al_trozo=lambda *_: None
+        )
+
+    assert not resultado.success
+    assert MARCA_DEL_SERVIDOR not in resultado.error
+    fallo = next(linea for linea in registrado if linea["event"] == "api.error")
+    assert MARCA_DEL_SERVIDOR in fallo["detalle"]
+
+
+@pytest.mark.asyncio
+async def test_en_vivo_un_error_http_no_publica_el_cuerpo_del_servidor():
+    with respx.mock:
+        respx.post(f"{URL}/api/chat").mock(
+            return_value=Response(404, json={"error": "model 'qwen3.5:27b' not found"})
+        )
+        resultado = await _cliente().chat(
+            [{"role": "user", "content": "?"}], [], al_trozo=lambda *_: None
+        )
+
+    assert not resultado.success
+    assert "404" in resultado.error
+    assert "model 'qwen3.5:27b'" not in resultado.error
+
+
+@pytest.mark.asyncio
+async def test_en_vivo_un_timeout_se_describe_sin_el_texto_de_la_libreria():
+    with respx.mock:
+        respx.post(f"{URL}/api/chat").mock(
+            side_effect=httpx.ReadTimeout("lectura agotada")
+        )
+        resultado = await _cliente().chat(
+            [{"role": "user", "content": "?"}], [], al_trozo=lambda *_: None
+        )
+
+    assert not resultado.success
+    assert "tardó demasiado" in resultado.error
+    assert "lectura agotada" not in resultado.error
+
+
 # ----- Disponibilidad: los cuatro estados de R6.14 -----
 
 

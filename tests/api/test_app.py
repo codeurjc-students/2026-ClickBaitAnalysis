@@ -210,6 +210,7 @@ def test_openapi_documenta_las_rutas_y_el_contrato():
         "/health",
         "/chat",
         "/chat/{job_id}",
+        "/chat/{job_id}/events",
         "/agent",
     }
     # Las descripciones de los Field llegan al esquema: son lo que ve quien

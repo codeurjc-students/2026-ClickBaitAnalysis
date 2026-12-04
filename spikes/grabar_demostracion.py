@@ -110,6 +110,7 @@ from backend.core.idioma import ESPANOL, INGLES  # noqa: E402
 from backend.core.mcp import session as mcp_session  # noqa: E402
 from backend.core.models import ToolResult  # noqa: E402
 from backend.integrations.llm.base import (  # noqa: E402
+    AlTrozo,
     Disponibilidad,
     Herramienta,
     LLMBackend,
@@ -236,7 +237,12 @@ class Grabadora(LLMBackend):
         self.vueltas: list[dict] = []
 
     async def chat(
-        self, messages: list[Mensaje], tools: list[Herramienta], *, think: bool = False
+        self,
+        messages: list[Mensaje],
+        tools: list[Herramienta],
+        *,
+        think: bool = False,
+        al_trozo: AlTrozo | None = None,
     ) -> ToolResult:
         posicion = max(
             indice
@@ -250,7 +256,9 @@ class Grabadora(LLMBackend):
         ]
         ya_apuntados = sum(len(vuelta["tool_results"]) for vuelta in self.vueltas)
 
-        resultado = await self.backend.chat(messages, tools, think=think)
+        resultado = await self.backend.chat(
+            messages, tools, think=think, al_trozo=al_trozo
+        )
         if resultado.success:
             self.vueltas.append(
                 {"tool_results": leidos[ya_apuntados:], "response": resultado.unwrap()}

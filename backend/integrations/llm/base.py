@@ -11,10 +11,15 @@ van al contrato de la API: `Medidas` en cada paso de `GET /chat/{id}` y
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, NotRequired, TypedDict
 
 from backend.core.models import ToolResult
+
+# Quien quiere ver la vuelta según se escribe: recibe cada trozo de la respuesta
+# y del razonamiento, en ese orden, con uno de los dos vacío si sólo llega el otro.
+AlTrozo = Callable[[str, str], None]
 
 
 class LlamadaHerramienta(TypedDict):
@@ -108,6 +113,7 @@ class LLMBackend(ABC):
         tools: list[Herramienta],
         *,
         think: bool = False,
+        al_trozo: AlTrozo | None = None,
     ) -> ToolResult:
         """Una vuelta: el modelo lee la conversación y responde, pide
         herramientas, o las dos cosas.
@@ -115,6 +121,10 @@ class LLMBackend(ABC):
         DEBE devolver `ToolResult.ok(Respuesta)`, o un fallo con un mensaje que
         se pueda publicar tal cual: un fallo que viaja como valor lo sanea
         quien lo crea (#185).
+
+        Con `al_trozo`, avisa de cada trozo según lo escribe el modelo, si el
+        backend lo sabe hacer; si no, no avisa, y la respuesta llega igual. Lo
+        que devuelve es el mismo con o sin él.
         """
 
     @abstractmethod

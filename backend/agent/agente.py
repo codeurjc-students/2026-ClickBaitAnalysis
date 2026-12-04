@@ -17,7 +17,9 @@ Lo que no se deduce leyendo el bucle:
   `Configuracion` (regla de #119), y `tests/test_arquitectura.py` lo vigila. Lo
   monta la API, en `api/chat.py` (#189).
 - **Avisa de cada paso según ocurre**, con `al_paso`, y no sabe quién escucha:
-  la API lo usará para que la traza crezca mientras la interfaz sondea.
+  la API lo usa para que la traza crezca mientras la interfaz la lee. Con
+  `al_texto`, avisa también de cada trozo que escribe el modelo, con el número
+  de su vuelta: es lo que deja ver la respuesta según se escribe.
 - **Un error de una herramienta vuelve al modelo como resultado**, para que
   pueda corregir los argumentos o contarlo, y va a la traza como mensaje
   público. Lo imprevisto se registra entero ANTES de publicar la frase (#89).
@@ -46,6 +48,7 @@ Lo que no se deduce leyendo el bucle:
   nada. Lo que enseña la pantalla de Sistema no cambia.
 """
 
+import functools
 import inspect
 import json
 import math
@@ -170,6 +173,7 @@ async def responder(
     historial: Sequence[Turno],
     config: Configuracion,
     al_paso: Callable[[Paso], None] | None = None,
+    al_texto: Callable[[int, str, str], None] | None = None,
 ) -> Resultado:
     """Contesta una consulta usando las herramientas que el modelo pida."""
     inicio = time.perf_counter()
@@ -220,7 +224,10 @@ async def responder(
     respuesta_pedida = False
     for vuelta in range(1, config.max_rounds + 1):
         resultado = await config.backend.chat(
-            mensajes, herramientas, think=config.think
+            mensajes,
+            herramientas,
+            think=config.think,
+            al_trozo=None if al_texto is None else functools.partial(al_texto, vuelta),
         )
         if not resultado.success:
             # El cliente ya lo redactó para publicarse (#185).

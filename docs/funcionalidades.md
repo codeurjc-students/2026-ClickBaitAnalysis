@@ -105,7 +105,9 @@ Se pregunta en lenguaje natural. El asistente, un modelo de lenguaje local
 herramientas usar y cuenta lo que devuelven. El veredicto sale de las
 herramientas, no de su texto.
 
-Por cada pregunta se ve lo que consultó y después su respuesta. El resultado de
+Por cada pregunta se ve lo que consultó y después su respuesta, que se va
+escribiendo según llega. Mientras el modelo razona, la pantalla cuenta los
+tokens que lleva; lo que razona no se enseña. El resultado de
 una señal o de un análisis completo sale con su tarjeta; las noticias, como una
 lista de enlaces; y lo demás, tal cual. Si una respuesta no se apoya en ninguna
 herramienta, la pantalla lo avisa. La conversación se guarda en la pestaña del

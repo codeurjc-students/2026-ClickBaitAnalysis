@@ -216,16 +216,16 @@ export class AsistentePage {
     });
   }
 
-  /** Sondea una conversación hasta que termina, y va pintando lo que llega. */
+  /** Sigue una conversación hasta que termina, y va pintando lo que llega. */
   private seguir(indice: number, id: string): void {
     this.chat
       .seguir(id)
       .pipe(takeUntilDestroyed(this.destruccion))
       .subscribe({
-        // La hora de cada lectura es la que mueve el «lleva…» de la espera: el
-        // sondeo ya lee cada 2 s, así que no hace falta otro temporizador. Los
-        // pasos que ya habían llegado se conservan, para que una tarjeta no
-        // vuelva sola a como estaba (`conservarPasos`).
+        // La hora de cada lectura es la que mueve el «lleva…» de la espera:
+        // `seguir` emite al menos cada 2 s, así que no hace falta otro
+        // temporizador. Los pasos que ya habían llegado se conservan, para que
+        // una tarjeta no vuelva sola a como estaba (`conservarPasos`).
         next: (trabajo) =>
           this.actualizar(indice, {
             trabajo: conservarPasos(this.intercambios()[indice]?.trabajo ?? null, trabajo),

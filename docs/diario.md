@@ -12316,6 +12316,51 @@ Se escribió el mismo día, a partir de este documento ya corregido: la aplicaci
 | Cotejo | Un subagente de Claude Code, sólo de lectura; las cuatro imprecisas y los dos matices, comprobados después en el código |
 | Guiones | `tests/test_documentacion.py`, para los enlaces |
 
+### El asistente en vivo: streaming del modelo y SSE (#314, 3 dic 2026)
+
+Hasta `v1.0`, la pantalla del asistente sondeaba `GET /chat/{id}` cada 2 s, y el modelo se llamaba con `"stream": False`. Durante los 13–36 s de una conversación sólo se veía una línea de espera, y la respuesta aparecía de golpe al final. Ya lo anticipaba el primer spike, que lo daba por «aceptable con streaming y un indicador de progreso». El autor lo quiso antes de reescribir la memoria. Va después de la congelación, así que será `v1.1.0`, y con la regla de #215 se repiten sobre ella las medidas «de estado actual» del agente.
+
+#### Lo que se ve
+
+- **Mientras el modelo razona, un contador**: «Razonando… N tokens».
+- **Después, la respuesta se va escribiendo**, en el mismo sitio donde quedará la final.
+- **El texto del razonamiento no se enseña**, sólo cuánto lleva: no está verificado, y a veces trae cifras inventadas. Decidido con el autor.
+- **Con las respuestas grabadas (#265), la respuesta aparece de golpe**, como antes. No se simula que se escribe: el aviso de la grabación ya dice que el modelo no está en marcha.
+- **Las tarjetas siguen saliendo de la traza** (R13.4). El texto en vivo es texto del modelo, como la respuesta final, y no decide nada.
+
+#### Por qué SSE, y no WebSocket ni el sondeo
+
+El sondeo funcionaba, pero cada 2 s es demasiado grueso para ver una respuesta escribirse, y bajarlo gastaría el presupuesto del limitador (60 lecturas por minuto y cliente). Un WebSocket sirve para hablar en los dos sentidos, y aquí el navegador sólo escucha: añadiría un protocolo propio, la reconexión a mano, y otra cosa que configurar en Caddy y en el limitador. SSE es HTTP de siempre y el navegador lo trae (`EventSource`). Por Caddy no debería hacer falta tocar nada, porque el `Caddyfile` no comprime (`encode`), pero está sin comprobar: abajo.
+
+En H1 se descartó SSE porque **dejaba la ruta fuera del contrato generado**. Eso ya no vale: FastAPI 0.141 trae `EventSourceResponse`, que publica la ruta como `text/event-stream` y envía los `: ping` cada 15 s sin escribir nada. Lo que lleva cada evento son componentes del contrato, `ChatJob` y `LiveRound`, y `schema.d.ts` los genera. El stream en sí sale como eventos genéricos.
+
+#### Cómo está hecho
+
+De abajo arriba, con el mismo patrón que `al_paso`: cada capa avisa, y no sabe quién escucha.
+
+- **`OllamaClient.chat` va en stream sólo si alguien escucha** (`al_trozo`). Sin oyente, la llamada es la de antes, así que los guiones de `spikes/` siguen midiendo lo mismo. Con oyente, lee las líneas NDJSON de Ollama con `httpx`, avisa de cada trozo y monta con la última (`done`) el mismo dict de antes, para pasarlo por `_leer_respuesta`: sale la misma `Respuesta`, con `cortada` incluido. Un solo `asyncio.timeout` cubre la llamada entera, y los fallos dan las mismas frases públicas que `make_request` (#89, #185). No reintenta, como antes.
+- **`ReproductorGrabado.chat` acepta `al_trozo` y no lo llama**. Igual la `Grabadora` de `spikes/grabar_demostracion.py` y el `ModeloGuionado` de las pruebas.
+- **`agente.responder` gana `al_texto`**, que pasa al backend con el número de la vuelta.
+- **En `api/chat.py`, cada trabajo lleva su vuelta en vivo** (`en_vivo`): el texto escrito y cuántos tokens lleva razonando. Ollama manda el razonamiento de token en token, así que cada trozo suyo cuenta uno. Al cerrarse la vuelta, pasa a la traza como un paso más y `en_vivo` vuelve a `None`. Si la vuelta acabó pidiendo herramientas, o cortada (#208), su texto desaparece: no se publica, como antes.
+- **Cada cambio se avisa con un `asyncio.Event` que se dispara y se cambia por otro**, en vez de limpiarlo. Así pueden escuchar varios a la vez, y ninguno pierde un cambio que llegó mientras enviaba el anterior.
+- **`GET /chat/{id}/events`** manda un `job` con el `ChatJob` entero al conectar, con cada cambio de estado o paso nuevo, y al terminar, y después cierra. Entre medias, un `live` con sólo la vuelta en curso, como mucho uno cada 100 ms. El `ChatJob` no va con cada token porque cada paso de herramienta lleva su resultado entero. El 404 sale de una dependencia, **antes** de abrir el stream: un 200 vacío haría que el navegador reconectara sin parar. Cae en el grupo general del limitador, como `GET /chat/{id}`.
+- **`live` va también en `GET /chat/{id}`**: quien sondea ve lo mismo.
+- **La pantalla** escucha con `EventSource`, y **si falla antes de `done` vuelve al sondeo de antes**, que ya sabía qué hacer con un 404 o un 429. Sin novedades —en cola, con una herramienta lenta— no llega nada durante segundos, y el «lleva…» de la espera se movía con cada lectura; por eso el servicio repite la última cada 2 s.
+- **Para el lector de pantalla, igual que antes.** El contador va dentro de la línea de espera, que es `role="status"`, pero con `aria-hidden`: cambia diez veces por segundo. El texto en vivo va fuera de toda región viva, como la respuesta final, que tampoco se anunciaba.
+
+#### Lo comprobado, y lo que falta
+
+- **Las pruebas**: las del streaming de Ollama con `respx` (la misma `Respuesta` con y sin stream, los trozos, `done_reason: length`, una línea de error, un timeout y un error HTTP sin publicar su cuerpo), la del agente, las de la API (el generador de eventos paso a paso, la ruta de punta a punta, el 404 y el grupo del limitador), y en el frontend el servicio con un `EventSource` falso, `esperaDe` y la pantalla. Las de antes del frontend pasan sin tocarlas: jsdom no tiene `EventSource`, y caen al sondeo.
+- **Falta la A40**: las 26 consultas de `spikes/agente_a40.py` por el camino con streaming, que el texto recibido por trozos sea exactamente el `content` final, y que los trozos de razonamiento cuadren con `eval_count`. Hoy la GPU la ocupa otra persona.
+- **Falta la máquina 1**: una conversación con `curl -N` a través de Caddy, para ver que los eventos llegan uno a uno y no de golpe.
+
+| Condiciones | |
+|---|---|
+| Fecha | 3 dic 2026 |
+| Código | rama `feat/asistente-en-vivo`, sobre `dev` en `b6e451c` |
+| Pruebas | `pytest -m "not integration"`, con Python 3.13 en Windows (el CI usa 3.12); `ng test` y `ng lint` |
+| Pendiente | La A40 y la máquina 1, arriba |
+
 
 "Aplico Rudin donde puedo —incoherencia(A MEDIAS, YA QUE EL MODELO NO) y léxico son intrínsecamente interpretables— y reservo lo post-hoc (LIME/SHAP), con sus límites de fidelidad, solo para la parte que depende de un transformer preentrenado que no puedo abrir de otro modo." !!!IMPORTANTE (NO MODIFICAR, RECORDAR POSTURA DEFINIDA)
 

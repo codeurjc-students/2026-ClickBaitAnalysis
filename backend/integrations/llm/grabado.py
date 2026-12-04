@@ -29,6 +29,9 @@ Lo que no se deduce leyéndolo:
   lanza: la pantalla tiene que poder explicar por qué no hay asistente (R6.14).
 - **Las medidas son las de la grabación**: lo que costó de verdad el día que se
   grabó. Las frases fijas no tienen medidas: no las escribió ningún modelo.
+- **No avisa de trozos** (`al_trozo`): la respuesta llega entera, de golpe.
+  Simular que se escribe sería una animación de algo grabado (decidido con el
+  asistente en vivo).
 """
 
 import copy
@@ -43,6 +46,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from backend.core.models import ToolResult
 from backend.integrations.llm.base import (
+    AlTrozo,
     Disponibilidad,
     Herramienta,
     LLMBackend,
@@ -196,6 +200,7 @@ class ReproductorGrabado(LLMBackend):
         tools: list[Herramienta],
         *,
         think: bool = False,
+        al_trozo: AlTrozo | None = None,
     ) -> ToolResult:
         grabacion = self._cargar()
         if grabacion is None:

@@ -394,7 +394,7 @@
           "asistente"
         ],
         "summary": "Post Chat",
-        "description": "Pregunta al asistente. Responde **al instante** con un id, y la\nconversación sigue en segundo plano: se sondea con `GET /chat/{id}`.\n\nNi SSE ni una petición bloqueante (decidido en H1, §12 de\n`docs/arquitectura.md`): SSE dejaría la ruta fuera del contrato generado, y\nun bucle con el 27B tarda 13–36 s, más ~36 s si Ollama arranca en frío.\n\n**Antes de aceptar, pregunta si hay asistente**, y si no, responde 503 con\nel motivo en vez de aceptar una conversación que va a fallar. Cuesta poco:\nque no haya nadie escuchando se sabe en 0,2 ms (#181).\n\n**Una conversación a la vez**, porque la GPU es una: las siguientes esperan\nsu turno en `queued`, y con la cola llena también es 503. No se guarda en\nel historial, que es de `/analyze` (decidido al definir H5).",
+        "description": "Pregunta al asistente. Responde **al instante** con un id, y la\nconversación sigue en segundo plano: se escucha con `GET /chat/{id}/events`,\no se sondea con `GET /chat/{id}`.\n\nNo es una petición bloqueante (decidido en H1, §12 de\n`docs/arquitectura.md`): un bucle con el 27B tarda 13–36 s, más ~36 s si\nOllama arranca en frío.\n\n**Antes de aceptar, pregunta si hay asistente**, y si no, responde 503 con\nel motivo en vez de aceptar una conversación que va a fallar. Cuesta poco:\nque no haya nadie escuchando se sabe en 0,2 ms (#181).\n\n**Una conversación a la vez**, porque la GPU es una: las siguientes esperan\nsu turno en `queued`, y con la cola llena también es 503. No se guarda en\nel historial, que es de `/analyze` (decidido al definir H5).",
         "operationId": "post_chat_chat_post",
         "requestBody": {
           "content": {
@@ -462,6 +462,70 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChatJob"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Se superó el límite de peticiones. La cabecera `Retry-After` dice cuántos segundos esperar."
+          },
+          "404": {
+            "description": "No hay ninguna conversación con ese id, o caducó."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chat/{job_id}/events": {
+      "get": {
+        "tags": [
+          "asistente"
+        ],
+        "summary": "Get Chat Events",
+        "description": "La misma conversación, **en vivo**: se manda según cambia, sin sondear.\n\nDos eventos. `job` trae el `ChatJob` entero, igual que `GET /chat/{id}`: al\nconectar, al cambiar de estado, con cada paso nuevo y al terminar; tras el\n`job` con `done`, el stream se cierra. `live` trae sólo el `LiveRound` de la\nvuelta que el modelo está escribiendo, como mucho uno cada 100 ms. Cada 15 s\nsin novedades llega un comentario `: ping`, para que nada corte la conexión\ndurante un razonamiento largo.\n\nCon respuestas grabadas no hay `live`: la respuesta llega de golpe, con el\núltimo `job`. Quien no pueda escuchar puede sondear `GET /chat/{id}`: los\ndatos son los mismos.",
+        "operationId": "get_chat_events_chat__job_id__events_get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
                 }
               }
             }
@@ -724,7 +788,7 @@
           "id"
         ],
         "title": "ChatAccepted",
-        "description": "La conversación, aceptada: con este id se sondea `GET /chat/{id}`."
+        "description": "La conversación, aceptada: con este id se escucha `GET /chat/{id}/events`\no se sondea `GET /chat/{id}`."
       },
       "ChatJob": {
         "properties": {
@@ -771,6 +835,17 @@
               }
             ],
             "description": "`null` mientras `status` no sea `done`."
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveRound"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "La vuelta del modelo en curso, o `null` si no hay ninguna: en cola, con una herramienta o terminada. Con respuestas grabadas, siempre `null`: la respuesta llega de golpe."
           }
         },
         "type": "object",
@@ -781,7 +856,7 @@
           "steps"
         ],
         "title": "ChatJob",
-        "description": "Una conversación, tal como está AHORA: se sondea mientras trabaja.\n\nLa traza es **acumulada**: crece entre sondeo y sondeo, así que cada\nherramienta que acaba se puede enseñar antes de que el modelo haya escrito\nuna palabra (§12 de `docs/arquitectura.md`). Las tarjetas salen del `data`\nde cada paso de herramienta, nunca de `result.answer` (R13.4)."
+        "description": "Una conversación, tal como está AHORA: se escucha o se sondea mientras\ntrabaja.\n\nLa traza es **acumulada**: crece entre sondeo y sondeo, así que cada\nherramienta que acaba se puede enseñar antes de que el modelo haya escrito\nuna palabra (§12 de `docs/arquitectura.md`). Las tarjetas salen del `data`\nde cada paso de herramienta, nunca de `result.answer` (R13.4)."
       },
       "ChatOutcome": {
         "properties": {
@@ -1216,6 +1291,32 @@
         ],
         "title": "InfoGrabacion",
         "description": "Lo que la pantalla necesita para decir que las respuestas son grabadas.\n\nVa al contrato de `GET /agent`, así que las claves van en inglés."
+      },
+      "LiveRound": {
+        "properties": {
+          "round": {
+            "type": "integer",
+            "title": "Round"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Lo que lleva escrito de la respuesta."
+          },
+          "thinking_tokens": {
+            "type": "integer",
+            "title": "Thinking Tokens",
+            "description": "Cuántos tokens lleva razonando."
+          }
+        },
+        "type": "object",
+        "required": [
+          "round",
+          "text",
+          "thinking_tokens"
+        ],
+        "title": "LiveRound",
+        "description": "La vuelta del modelo que se está escribiendo AHORA, trozo a trozo.\n\nSólo existe mientras el modelo escribe: al cerrarse la vuelta pasa a la\ntraza como un paso más, y si acabó pidiendo herramientas su texto no se\npublica, como no se publicaba antes. Del razonamiento se cuenta cuánto\nlleva, nunca qué dice: no está verificado y a veces trae cifras inventadas."
       },
       "Medidas": {
         "properties": {

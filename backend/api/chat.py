@@ -1,9 +1,11 @@
 """Las conversaciones con el asistente, como trabajos en memoria (#189).
 
 `POST /chat` crea un trabajo y devuelve su id al instante; el agente trabaja en
-segundo plano y la traza crece paso a paso; `GET /chat/{id}` la lee. Es de
-`api/` y no de `agent/` porque sin HTTP no existiría: el agente sólo AVISA de
-cada paso (`al_paso`) y no sabe quién escucha (decidido al definir H5).
+segundo plano y la traza crece paso a paso; `GET /chat/{id}` la lee, y
+`GET /chat/{id}/events` la va mandando según cambia (`eventos`). Es de `api/` y
+no de `agent/` porque sin HTTP no existiría: el agente sólo AVISA de cada paso
+(`al_paso`) y de cada trozo que escribe el modelo (`al_texto`), y no sabe quién
+escucha (decidido al definir H5).
 
 Lo que no se deduce leyéndolo:
 
@@ -21,17 +23,21 @@ Lo que no se deduce leyéndolo:
 - **El id no se puede adivinar**: la aplicación no tiene autenticación, y quien
   tiene el id lee la conversación. Uno secuencial dejaría leer las de otros.
 - **Un fallo imprevisto se registra entero ANTES de publicar la frase** (#89).
+- **Cada cambio se avisa con un `asyncio.Event` que se dispara y se cambia por
+  otro nuevo**, en vez de limpiarlo: así pueden escuchar varios a la vez, y
+  ninguno pierde un cambio que llegó mientras enviaba el anterior.
 """
 
 import asyncio
 import secrets
 import time
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import structlog
+from fastapi.sse import ServerSentEvent
 
 from backend.agent import prompts
 from backend.agent.agente import Configuracion, responder
@@ -41,6 +47,7 @@ from backend.api.schemas import (
     ChatJob,
     ChatOutcome,
     ChatStatus,
+    LiveRound,
     PasoHerramientaPublicado,
 )
 from backend.config.settings import settings
@@ -48,6 +55,10 @@ from backend.core.errores import mensaje_publico
 from backend.integrations.llm.factory import get_llm_backend
 
 log = structlog.get_logger()
+
+# Como mucho un evento `live` cada tanto: cada token es un aviso, y la pantalla
+# no necesita repintar cincuenta veces por segundo.
+INTERVALO_EN_VIVO_S = 0.1
 
 
 class ColaLlena(Exception):
@@ -65,6 +76,32 @@ class Trabajo:
     pasos: list[Paso] = field(default_factory=list)
     resultado: Resultado | None = None
     terminado_en: float | None = None  # del reloj del almacén, para caducar
+    en_vivo: LiveRound | None = None  # se sustituye entero: ver `eventos`
+    cambio: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def avisar(self) -> None:
+        """Despierta a quien espera el próximo cambio."""
+        self.cambio.set()
+        self.cambio = asyncio.Event()
+
+    def anotar_paso(self, paso: Paso) -> None:
+        """Un paso más de la traza. Si es la vuelta en vivo, ya está cerrada."""
+        self.pasos.append(paso)
+        self.en_vivo = None
+        self.avisar()
+
+    def anotar_trozo(self, vuelta: int, texto: str, razonamiento: str) -> None:
+        """Un trozo de la vuelta en curso. Ollama manda el razonamiento de
+        token en token, así que cada trozo suyo cuenta uno."""
+        antes = self.en_vivo
+        if antes is None or antes.round != vuelta:
+            antes = LiveRound(round=vuelta, text="", thinking_tokens=0)
+        self.en_vivo = LiveRound(
+            round=vuelta,
+            text=antes.text + texto,
+            thinking_tokens=antes.thinking_tokens + (1 if razonamiento else 0),
+        )
+        self.avisar()
 
 
 class Trabajos:
@@ -123,11 +160,16 @@ class Trabajos:
     ) -> None:
         async with self._turno:
             trabajo.status = ChatStatus.RUNNING
+            trabajo.avisar()
             inicio = time.perf_counter()
             resultado: Resultado
             try:
                 resultado = await responder(
-                    trabajo.consulta, historial, config, al_paso=trabajo.pasos.append
+                    trabajo.consulta,
+                    historial,
+                    config,
+                    al_paso=trabajo.anotar_paso,
+                    al_texto=trabajo.anotar_trozo,
                 )
             except Exception as excepcion:
                 log.error(
@@ -145,9 +187,11 @@ class Trabajos:
                     "rounds": sum(paso["kind"] == "model" for paso in trabajo.pasos),
                     "total_s": time.perf_counter() - inicio,
                 }
+            trabajo.en_vivo = None  # una vuelta que falló a medias no se publica
             trabajo.resultado = resultado
             trabajo.status = ChatStatus.DONE
             trabajo.terminado_en = self._reloj()
+            trabajo.avisar()
 
     def _olvidar_caducados(self) -> None:
         ahora = self._reloj()
@@ -217,7 +261,37 @@ def como_respuesta(trabajo: Trabajo) -> ChatJob:
             rounds=resultado["rounds"],
             total_s=resultado["total_s"],
         ),
+        live=trabajo.en_vivo,
     )
+
+
+async def eventos(trabajo: Trabajo) -> AsyncIterator[ServerSentEvent]:
+    """La conversación según cambia, para `GET /chat/{id}/events`.
+
+    Un `job` con el `ChatJob` entero al conectar, con cada cambio de estado o
+    paso nuevo, y al terminar; tras el último, se acaba. Entre medias, `live`
+    con sólo la vuelta en curso: el `ChatJob` lleva el `data` entero de cada
+    herramienta, y mandarlo con cada token sería repetirlo cientos de veces.
+
+    `en_vivo` se sustituye entero en cada trozo, así que basta comparar por
+    identidad para saber si hay algo nuevo que mandar.
+    """
+    enviado: tuple[ChatStatus, int] | None = None
+    en_vivo: LiveRound | None = None
+    while True:
+        # Antes de mirar: lo que cambie mientras se envía, despierta la espera.
+        cambio = trabajo.cambio
+        estado = (trabajo.status, len(trabajo.pasos))
+        if estado != enviado:
+            enviado, en_vivo = estado, trabajo.en_vivo
+            yield ServerSentEvent(event="job", data=como_respuesta(trabajo))
+            if trabajo.status == ChatStatus.DONE:
+                return
+        elif trabajo.en_vivo is not None and trabajo.en_vivo is not en_vivo:
+            en_vivo = trabajo.en_vivo
+            yield ServerSentEvent(event="live", data=en_vivo)
+            await asyncio.sleep(INTERVALO_EN_VIVO_S)
+        await cambio.wait()
 
 
 _trabajos: Trabajos | None = None
