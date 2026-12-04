@@ -21,13 +21,15 @@ conectadas en runtime no se puede hacer importando módulos.
 """
 
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated
 
 import structlog
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from backend.agent import prompts
 from backend.analysis.domain import AnalyzeRequest
@@ -488,11 +490,12 @@ async def get_health() -> Salud:
 )
 async def post_chat(request: ChatRequest) -> ChatAccepted:
     """Pregunta al asistente. Responde **al instante** con un id, y la
-    conversación sigue en segundo plano: se sondea con `GET /chat/{id}`.
+    conversación sigue en segundo plano: se escucha con `GET /chat/{id}/events`,
+    o se sondea con `GET /chat/{id}`.
 
-    Ni SSE ni una petición bloqueante (decidido en H1, §12 de
-    `docs/arquitectura.md`): SSE dejaría la ruta fuera del contrato generado, y
-    un bucle con el 27B tarda 13–36 s, más ~36 s si Ollama arranca en frío.
+    No es una petición bloqueante (decidido en H1, §12 de
+    `docs/arquitectura.md`): un bucle con el 27B tarda 13–36 s, más ~36 s si
+    Ollama arranca en frío.
 
     **Antes de aceptar, pregunta si hay asistente**, y si no, responde 503 con
     el motivo en vez de aceptar una conversación que va a fallar. Cuesta poco:
@@ -522,17 +525,32 @@ async def post_chat(request: ChatRequest) -> ChatAccepted:
     return ChatAccepted(id=trabajo.id)
 
 
+# Declarado por lo mismo que el del historial: aquí el 404 es funcionamiento
+# NORMAL, porque las conversaciones terminadas caducan.
+CONVERSACION_404: dict[int | str, dict[str, str]] = {
+    404: {"description": "No hay ninguna conversación con ese id, o caducó."}
+}
+
+
+def _conversacion(job_id: str) -> chat.Trabajo:
+    """La conversación de la ruta, o 404. Es una dependencia para que la ruta
+    de eventos responda 404 ANTES de abrir el stream, no a mitad."""
+    trabajo = chat.obtener_trabajos().leer(job_id)
+    if trabajo is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No hay ninguna conversación con ese id; puede que haya caducado.",
+        )
+    return trabajo
+
+
 @app.get(
     "/chat/{job_id}",
     response_model=ChatJob,
     tags=["asistente"],
-    # Declarado por lo mismo que el del historial: aquí el 404 es funcionamiento
-    # NORMAL, porque las conversaciones terminadas caducan.
-    responses={
-        404: {"description": "No hay ninguna conversación con ese id, o caducó."}
-    },
+    responses=CONVERSACION_404,
 )
-async def get_chat(job_id: str) -> ChatJob:
+async def get_chat(trabajo: Annotated[chat.Trabajo, Depends(_conversacion)]) -> ChatJob:
     """Una conversación tal como está ahora: su estado, la traza hasta este
     momento y, al terminar, cómo acabó.
 
@@ -544,13 +562,33 @@ async def get_chat(job_id: str) -> ChatJob:
     Una conversación terminada se guarda un rato y después **caduca** (404):
     vive en memoria, no en el historial.
     """
-    trabajo = chat.obtener_trabajos().leer(job_id)
-    if trabajo is None:
-        raise HTTPException(
-            status_code=404,
-            detail="No hay ninguna conversación con ese id; puede que haya caducado.",
-        )
     return chat.como_respuesta(trabajo)
+
+
+@app.get(
+    "/chat/{job_id}/events",
+    response_class=EventSourceResponse,
+    tags=["asistente"],
+    responses=CONVERSACION_404,
+)
+async def get_chat_events(
+    trabajo: Annotated[chat.Trabajo, Depends(_conversacion)],
+) -> AsyncIterator[ServerSentEvent]:
+    """La misma conversación, **en vivo**: se manda según cambia, sin sondear.
+
+    Dos eventos. `job` trae el `ChatJob` entero, igual que `GET /chat/{id}`: al
+    conectar, al cambiar de estado, con cada paso nuevo y al terminar; tras el
+    `job` con `done`, el stream se cierra. `live` trae sólo el `LiveRound` de la
+    vuelta que el modelo está escribiendo, como mucho uno cada 100 ms. Cada 15 s
+    sin novedades llega un comentario `: ping`, para que nada corte la conexión
+    durante un razonamiento largo.
+
+    Con respuestas grabadas no hay `live`: la respuesta llega de golpe, con el
+    último `job`. Quien no pueda escuchar puede sondear `GET /chat/{id}`: los
+    datos son los mismos.
+    """
+    async for evento in chat.eventos(trabajo):
+        yield evento
 
 
 @app.get("/agent", response_model=AgentInfo, tags=["asistente"])

@@ -1,5 +1,5 @@
-"""Tests de las rutas del asistente: `POST /chat`, `GET /chat/{id}` y `GET /agent`
-(#189).
+"""Tests de las rutas del asistente: `POST /chat`, `GET /chat/{id}`, sus eventos
+y `GET /agent` (#189).
 
 El agente va SIMULADO: `responder` se sustituye por uno que anota los pasos que
 se le digan y espera a que el test le deje terminar. Así se ve la traza crecer
@@ -13,6 +13,7 @@ bucle de eventos que el test para poder esperarla.
 
 import asyncio
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -53,10 +54,12 @@ PASO_HERRAMIENTA = {
 
 
 class AgenteSimulado:
-    """Hace de `responder`: avisa de sus pasos, y espera a `puede_terminar`."""
+    """Hace de `responder`: avisa de sus pasos y sus trozos, y espera a
+    `puede_terminar`."""
 
     def __init__(self) -> None:
         self.pasos = [PASO_MODELO, PASO_HERRAMIENTA]
+        self.trozos: list[tuple[int, str, str]] = []  # después de los pasos
         self.final = "answered"
         self.detalle: str | None = None
         self.lanza: Exception | None = None
@@ -64,12 +67,14 @@ class AgenteSimulado:
         self.empezo = asyncio.Event()
         self.puede_terminar = asyncio.Event()
 
-    async def __call__(self, consulta, historial, config, al_paso):
+    async def __call__(self, consulta, historial, config, al_paso, al_texto):
         self.llamadas.append(
             {"consulta": consulta, "historial": list(historial), "config": config}
         )
         for paso in self.pasos:
             al_paso(paso)
+        for trozo in self.trozos:
+            al_texto(*trozo)
         self.empezo.set()
         await self.puede_terminar.wait()
         if self.lanza is not None:
@@ -145,6 +150,115 @@ async def test_se_acepta_al_instante_y_la_traza_crece_mientras_trabaja(agente):
     assert final["result"]["status"] == "answered"
     assert final["result"]["answer"] == "Es clickbait."
     assert len(final["steps"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_la_vuelta_en_curso_se_lee_tambien_sondeando(agente):
+    """`live` va en el `ChatJob`, así que quien sondea lo ve igual que quien
+    escucha los eventos; y al terminar desaparece."""
+    agente.trozos = [(2, "", "Veamos"), (2, "", " la señal"), (2, "Es click", "")]
+    async with _cliente() as cliente:
+        trabajo_id = await _preguntar(cliente)
+        await asyncio.wait_for(agente.empezo.wait(), 1)
+        en_curso = (await cliente.get(f"/chat/{trabajo_id}")).json()
+
+        agente.puede_terminar.set()
+        final = await _hasta_que_termine(cliente, trabajo_id)
+
+    assert en_curso["live"] == {"round": 2, "text": "Es click", "thinking_tokens": 2}
+    assert final["live"] is None
+
+
+@pytest.mark.asyncio
+async def test_los_eventos_mandan_el_trabajo_al_cambiar_y_la_vuelta_entre_medias(
+    monkeypatch,
+):
+    """El generador, paso a paso y sin HTTP: `ASGITransport` entrega la
+    respuesta entera al final, así que el orden sólo se ve aquí."""
+    monkeypatch.setattr(chat, "INTERVALO_EN_VIVO_S", 0)
+    trabajo = chat.Trabajo(id="x", consulta="¿Es clickbait?", creado=datetime.now(UTC))
+    eventos = chat.eventos(trabajo)
+
+    async def siguiente():
+        evento = await asyncio.wait_for(anext(eventos), 1)
+        return evento.event, evento.data
+
+    nombre, dato = await siguiente()
+    assert (nombre, dato.status, dato.live) == ("job", "queued", None)
+
+    trabajo.status = chat.ChatStatus.RUNNING
+    trabajo.avisar()
+    nombre, dato = await siguiente()
+    assert (nombre, dato.status) == ("job", "running")
+
+    # Dos trozos antes de que el oyente vuelva: llegan juntos, en un evento.
+    trabajo.anotar_trozo(1, "", "Veamos")
+    trabajo.anotar_trozo(1, "", " la señal")
+    nombre, dato = await siguiente()
+    assert (nombre, dato.model_dump()) == (
+        "live",
+        {"round": 1, "text": "", "thinking_tokens": 2},
+    )
+
+    # Un aviso sin nada nuevo no manda nada: el oyente sigue esperando.
+    pendiente = asyncio.ensure_future(siguiente())
+    trabajo.avisar()
+    await asyncio.sleep(0.01)
+    assert not pendiente.done()
+
+    trabajo.anotar_paso(PASO_MODELO)
+    nombre, dato = await pendiente
+    assert (nombre, len(dato.steps), dato.live) == ("job", 1, None)
+
+    # Una vuelta nueva empieza de cero.
+    trabajo.anotar_trozo(2, "Es clickbait.", "")
+    nombre, dato = await siguiente()
+    assert dato.model_dump() == {
+        "round": 2,
+        "text": "Es clickbait.",
+        "thinking_tokens": 0,
+    }
+
+    trabajo.status = chat.ChatStatus.DONE
+    trabajo.avisar()
+    nombre, dato = await siguiente()
+    assert (nombre, dato.status) == ("job", "done")
+    with pytest.raises(StopAsyncIteration):
+        await anext(eventos)
+
+
+def _leer_eventos(texto: str) -> list[tuple[str, dict]]:
+    """Los eventos de un `text/event-stream`, sin los comentarios."""
+    eventos = []
+    for bloque in texto.strip().split("\n\n"):
+        campos = dict(
+            linea.split(": ", 1)
+            for linea in bloque.splitlines()
+            if not linea.startswith(":")
+        )
+        if campos:
+            eventos.append((campos["event"], json.loads(campos["data"])))
+    return eventos
+
+
+@pytest.mark.asyncio
+async def test_los_eventos_llegan_por_http_y_el_stream_se_cierra_al_terminar(agente):
+    async with _cliente() as cliente:
+        trabajo_id = await _preguntar(cliente)
+        await asyncio.wait_for(agente.empezo.wait(), 1)
+        escucha = asyncio.create_task(cliente.get(f"/chat/{trabajo_id}/events"))
+        agente.puede_terminar.set()
+        respuesta = await asyncio.wait_for(escucha, 5)
+
+    assert respuesta.status_code == 200
+    assert respuesta.headers["content-type"].startswith("text/event-stream")
+    assert respuesta.headers["cache-control"] == "no-cache"
+    eventos = _leer_eventos(respuesta.text)
+    assert {nombre for nombre, _ in eventos} <= {"job", "live"}
+    nombre, ultimo = eventos[-1]
+    assert (nombre, ultimo["status"]) == ("job", "done")
+    assert ultimo["result"]["answer"] == "Es clickbait."
+    assert len(ultimo["steps"]) == 2
 
 
 @pytest.mark.asyncio
@@ -323,10 +437,14 @@ async def test_por_encima_del_tope_se_olvidan_las_terminadas_mas_antiguas(
 
 
 @pytest.mark.asyncio
-async def test_un_id_que_no_existe_da_404(agente):
+@pytest.mark.parametrize("ruta", ["/chat/no-existe", "/chat/no-existe/events"])
+async def test_un_id_que_no_existe_da_404(agente, ruta):
+    """También en los eventos, y ANTES de abrir el stream: un 200 con un
+    stream vacío haría que el navegador reconectara sin parar."""
     async with _cliente() as cliente:
-        respuesta = await cliente.get("/chat/no-existe")
+        respuesta = await cliente.get(ruta)
     assert respuesta.status_code == 404
+    assert "caducado" in respuesta.json()["detail"]
 
 
 @pytest.mark.asyncio

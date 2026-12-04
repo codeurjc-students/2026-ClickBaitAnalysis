@@ -5,7 +5,7 @@ import {
 } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
-import { ChatService, SONDEO_MS } from './chat.service';
+import { ChatService, FUENTE_DE_EVENTOS, SONDEO_MS } from './chat.service';
 import type { ChatJob } from './models';
 
 /** Una lectura de la conversación, en el estado que se diga. */
@@ -119,5 +119,115 @@ describe('ChatService', () => {
     http.expectNone('/api/chat/abc');
     expect(fallo).not.toBeNull();
     expect((fallo as HttpErrorResponse | null)?.status).toBe(404);
+  });
+});
+
+/** Un `EventSource` de mentira, que emite cuando la prueba dice. */
+class EventosFalsos {
+  static abiertos: EventosFalsos[] = [];
+  readonly oyentes = new Map<string, (evento: MessageEvent<string>) => void>();
+  onerror: (() => void) | null = null;
+  cerrado = false;
+
+  constructor(readonly url: string) {
+    EventosFalsos.abiertos.push(this);
+  }
+
+  addEventListener(tipo: string, oyente: (evento: MessageEvent<string>) => void): void {
+    this.oyentes.set(tipo, oyente);
+  }
+
+  close(): void {
+    this.cerrado = true;
+  }
+
+  emitir(tipo: string, dato: unknown): void {
+    this.oyentes.get(tipo)?.(new MessageEvent(tipo, { data: JSON.stringify(dato) }));
+  }
+}
+
+describe('ChatService, con eventos', () => {
+  let servicio: ChatService;
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    EventosFalsos.abiertos = [];
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: FUENTE_DE_EVENTOS, useValue: EventosFalsos as unknown as typeof EventSource },
+      ],
+    });
+    servicio = TestBed.inject(ChatService);
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    http.verify();
+    vi.useRealTimers();
+  });
+
+  it('emite cada job, y cada live fundido en el último; al terminar, cierra', () => {
+    const vistos: [string, string | null][] = [];
+    let terminado = false;
+    servicio.seguir('abc').subscribe({
+      next: (lectura) => vistos.push([lectura.status, lectura.live?.text ?? null]),
+      complete: () => (terminado = true),
+    });
+    const [fuente] = EventosFalsos.abiertos;
+    expect(fuente.url).toBe('/api/chat/abc/events');
+
+    fuente.emitir('job', trabajo('running'));
+    fuente.emitir('live', { round: 1, text: '', thinking_tokens: 3 });
+    fuente.emitir('live', { round: 1, text: 'Es', thinking_tokens: 3 });
+    fuente.emitir('job', trabajo('done'));
+
+    expect(vistos).toEqual([
+      ['running', null],
+      ['running', ''],
+      ['running', 'Es'],
+      ['done', null],
+    ]);
+    // Cerrado por la pantalla, antes de que el servidor corte: si no, el
+    // navegador volvería a conectar.
+    expect(fuente.cerrado).toBe(true);
+    expect(terminado).toBe(true);
+    http.expectNone('/api/chat/abc');
+  });
+
+  it('sin novedades, repite la última cada 2 s, para que la espera avance', () => {
+    const vistos: string[] = [];
+    const suscripcion = servicio.seguir('abc').subscribe((lectura) => vistos.push(lectura.status));
+    const [fuente] = EventosFalsos.abiertos;
+
+    fuente.emitir('job', trabajo('queued'));
+    vi.advanceTimersByTime(SONDEO_MS * 2);
+    expect(vistos).toEqual(['queued', 'queued', 'queued']);
+
+    suscripcion.unsubscribe();
+    expect(fuente.cerrado).toBe(true);
+    vi.advanceTimersByTime(SONDEO_MS * 2);
+    expect(vistos).toHaveLength(3);
+  });
+
+  it('si los eventos fallan antes de terminar, sigue sondeando', () => {
+    const vistos: string[] = [];
+    let terminado = false;
+    servicio.seguir('abc').subscribe({
+      next: (lectura) => vistos.push(lectura.status),
+      complete: () => (terminado = true),
+    });
+    const [fuente] = EventosFalsos.abiertos;
+
+    fuente.emitir('job', trabajo('running'));
+    fuente.onerror?.();
+    expect(fuente.cerrado).toBe(true);
+
+    vi.advanceTimersByTime(0);
+    http.expectOne('/api/chat/abc').flush(trabajo('done'));
+    expect(vistos).toEqual(['running', 'done']);
+    expect(terminado).toBe(true);
   });
 });

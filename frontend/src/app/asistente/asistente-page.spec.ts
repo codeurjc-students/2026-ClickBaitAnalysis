@@ -334,6 +334,26 @@ describe('AsistentePage', () => {
     expect(html().querySelector('.espera')?.getAttribute('role')).toBe('status');
   });
 
+  it('la vuelta en vivo cuenta lo que razona y enseña lo que escribe, sin anunciarlo', async () => {
+    await conAgente('available');
+    await preguntar('¿Es clickbait?');
+    http.expectOne('/api/chat').flush({ id: 'abc' });
+    const razonando = { round: 2, text: '', thinking_tokens: 412 };
+    await sondeo({ ...lectura('running', PASOS), live: razonando }, 0);
+
+    const espera = html().querySelector('.espera')!;
+    expect(espera.textContent).toMatch(/Razonando…\s+412 tokens/);
+    // Cambia con cada token: el lector de pantalla no lo lee.
+    expect(espera.querySelector('[aria-hidden="true"]')?.textContent).toContain('412 tokens');
+
+    await sondeo({ ...lectura('running', PASOS), live: { ...razonando, text: 'Es clickbait' } });
+
+    const escrito = html().querySelector('.narracion');
+    expect(escrito?.textContent).toContain('Es clickbait');
+    expect(escrito?.closest('[aria-live], [role=status], [role=alert]')).toBeNull();
+    expect(html().querySelector('.espera')?.textContent).toContain('Escribiendo la respuesta');
+  });
+
   // #210: el enlace ya estaba desde #191; faltaba decir que abre otra pestaña.
   // Con la vista se nota el salto; con un lector de pantalla sólo se oye una
   // página nueva, y «Atrás» no vuelve a la conversación.

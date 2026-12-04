@@ -29,17 +29,26 @@ El tope de salida (`num_predict`, #208) también se manda sólo si se da: cuenta
 el razonamiento y la respuesta. Cuando Ollama para por él, o por la ventana
 llena, lo dice con `done_reason: "length"`, y la respuesta sale marcada como
 `cortada`: puede traer media frase que parecería una respuesta entera.
+
+**En vivo sólo si alguien escucha** (`al_trozo`): entonces se pide con
+`stream: True` y se avisa de cada trozo, y al final se monta lo mismo que daría
+la respuesta entera, así que el agente recibe la misma `Respuesta`. Sin
+`al_trozo` va el camino de siempre, por `make_request`: los guiones de
+`spikes/` llaman así, y repetirlos tiene que seguir midiendo lo mismo.
 """
 
+import asyncio
 import json
+import traceback
 
 import httpx
 import structlog
 
 from backend.core.base_api import BaseAPI
-from backend.core.errores import mensaje_publico
+from backend.core.errores import describir_respuesta_http, mensaje_publico
 from backend.core.models import ToolResult
 from backend.integrations.llm.base import (
+    AlTrozo,
     Disponibilidad,
     Herramienta,
     LlamadaHerramienta,
@@ -89,11 +98,12 @@ class OllamaClient(BaseAPI, LLMBackend):
         tools: list[Herramienta],
         *,
         think: bool = False,
+        al_trozo: AlTrozo | None = None,
     ) -> ToolResult:
         cuerpo: dict = {
             "model": self.model,
             "messages": [_mensaje_a_ollama(mensaje) for mensaje in messages],
-            "stream": False,
+            "stream": al_trozo is not None,
             "think": think,
             "keep_alive": self.keep_alive,
             "options": self._opciones(),
@@ -103,7 +113,11 @@ class OllamaClient(BaseAPI, LLMBackend):
                 _herramienta_a_ollama(herramienta) for herramienta in tools
             ]
 
-        resultado = await self.make_request("api/chat", "POST", json=cuerpo)
+        resultado = (
+            await self.make_request("api/chat", "POST", json=cuerpo)
+            if al_trozo is None
+            else await self._en_vivo(cuerpo, al_trozo)
+        )
         if not resultado.success:
             return resultado
 
@@ -123,6 +137,100 @@ class OllamaClient(BaseAPI, LLMBackend):
             return ToolResult.fail(
                 f"El modelo `{self.model}` {mensaje_publico(error)}."
             )
+
+    async def _en_vivo(self, cuerpo: dict, al_trozo: AlTrozo) -> ToolResult:
+        """`make_request` con `stream: True`: avisa de cada trozo y devuelve lo
+        que habría devuelto la respuesta entera, con las mismas frases públicas
+        y los mismos registros, y sin reintentos.
+
+        El corte cuenta la llamada ENTERA, como sin stream: el de httpx sólo
+        mediría el silencio entre dos trozos. El texto llega repartido y las
+        llamadas a herramientas en sus trozos; las medidas y `done_reason`, en
+        la última línea, la de `done`.
+        """
+        texto: list[str] = []
+        llamadas: list[dict] = []
+        ultima: dict = {}
+        try:
+            async with (
+                self._limiter,
+                asyncio.timeout(self.TIMEOUT),
+                httpx.AsyncClient(timeout=self.TIMEOUT) as cliente,
+                cliente.stream(
+                    "POST", f"{self.BASE_URL}api/chat", json=cuerpo
+                ) as respuesta,
+            ):
+                self._call_count += 1
+                if respuesta.is_error:
+                    await respuesta.aread()  # el registro de abajo lee el cuerpo
+                    respuesta.raise_for_status()
+                async for linea in respuesta.aiter_lines():
+                    if not linea.strip():
+                        continue
+                    ultima = json.loads(linea)
+                    mensaje = ultima.get("message") or {}
+                    trozo = mensaje.get("content") or ""
+                    razonamiento = mensaje.get("thinking") or ""
+                    if trozo or razonamiento:
+                        al_trozo(trozo, razonamiento)
+                    texto.append(trozo)
+                    llamadas.extend(mensaje.get("tool_calls") or [])
+                if not ultima.get("done"):
+                    # Una línea de error de Ollama acaba aquí: va al registro,
+                    # no a la frase pública (#89).
+                    raise ValueError(f"sin la línea final: {str(ultima)[:1000]}")
+                log.info(
+                    "api.call",
+                    api=type(self).__name__,
+                    endpoint="api/chat",
+                    call_count=self._call_count,
+                    remaining_quota=self._remaining,
+                )
+        except (TimeoutError, httpx.TimeoutException) as error:
+            log.warning(
+                "api.timeout",
+                api=type(self).__name__,
+                endpoint="api/chat",
+                detalle=str(error),
+            )
+            return ToolResult.fail(
+                f"La llamada a la API externa {mensaje_publico(error)}."
+            )
+        except httpx.HTTPStatusError as error:
+            log.warning(
+                "api.error_http",
+                api=type(self).__name__,
+                endpoint="api/chat",
+                status=error.response.status_code,
+                cuerpo=error.response.text[:1000],
+            )
+            return ToolResult.fail(
+                f"La API externa respondió {describir_respuesta_http(error)}."
+            )
+        except Exception as error:
+            log.warning(
+                "api.error",
+                api=type(self).__name__,
+                endpoint="api/chat",
+                tipo=type(error).__name__,
+                detalle=str(error),
+                traza="".join(traceback.format_exception(error)),
+            )
+            return ToolResult.fail(
+                f"La llamada a la API externa {mensaje_publico(error)}."
+            )
+
+        mensaje = ultima.get("message") or {}
+        return ToolResult.ok(
+            {
+                **ultima,
+                "message": {
+                    **mensaje,
+                    "content": "".join(texto),
+                    "tool_calls": llamadas,
+                },
+            }
+        )
 
     def _opciones(self) -> dict:
         opciones: dict = {"num_ctx": self.num_ctx}

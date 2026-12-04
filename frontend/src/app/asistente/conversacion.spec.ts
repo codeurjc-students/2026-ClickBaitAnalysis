@@ -263,6 +263,7 @@ describe('esperaDe', () => {
   it('sin pasos todavía, está decidiendo qué consultar', () => {
     expect(esperaDe(enMarcha([], 5_000))).toEqual({
       fase: 'Decidiendo qué herramientas usar',
+      tokens: null,
       lleva: '5 s',
       larga: false,
     });
@@ -279,6 +280,15 @@ describe('esperaDe', () => {
     expect(espera.larga).toBe(true);
   });
 
+  it('con la vuelta en vivo, cuenta lo que razona, y en cuanto escribe lo dice', () => {
+    const enCurso = enMarcha([herramienta('analyze_headline', {})], 5_000);
+    enCurso.trabajo!.live = { round: 2, text: '', thinking_tokens: 412 };
+    expect(esperaDe(enCurso)).toMatchObject({ fase: 'Razonando', tokens: 412 });
+
+    enCurso.trabajo!.live = { round: 2, text: 'Es click', thinking_tokens: 412 };
+    expect(esperaDe(enCurso)).toMatchObject({ fase: 'Escribiendo la respuesta', tokens: null });
+  });
+
   it('antes de la primera lectura, está enviando', () => {
     const recienEnviada: Intercambio = {
       pregunta: '¿Hola?',
@@ -290,6 +300,7 @@ describe('esperaDe', () => {
     };
     expect(esperaDe(recienEnviada)).toEqual({
       fase: 'Enviando la pregunta',
+      tokens: null,
       lleva: '0 s',
       larga: false,
     });
@@ -427,8 +438,16 @@ describe('paraGuardar y comoIntercambios', () => {
     conPasoRaro.trabajo!.steps = [{ kind: 'otra cosa' } as unknown as ChatJob['steps'][number]];
     const sinRespuestaDeTexto = terminado('sin texto', 'w');
     Object.assign(sinRespuestaDeTexto.trabajo!.result!, { answer: null });
+    const conVueltaRara = terminado('vuelta', 'v');
+    Object.assign(conVueltaRara.trabajo!, { live: { round: 1, text: 3 } });
 
-    const texto = JSON.stringify([sinPregunta, bueno, conPasoRaro, sinRespuestaDeTexto]);
+    const texto = JSON.stringify([
+      sinPregunta,
+      bueno,
+      conPasoRaro,
+      sinRespuestaDeTexto,
+      conVueltaRara,
+    ]);
     expect(comoIntercambios(texto)).toEqual([bueno]);
   });
 });

@@ -499,7 +499,8 @@ class ChatRequest(BaseModel):
 
 
 class ChatAccepted(BaseModel):
-    """La conversación, aceptada: con este id se sondea `GET /chat/{id}`."""
+    """La conversación, aceptada: con este id se escucha `GET /chat/{id}/events`
+    o se sondea `GET /chat/{id}`."""
 
     id: str = Field(
         description=(
@@ -553,8 +554,23 @@ PasoDeLaTraza = Annotated[
 ]
 
 
+class LiveRound(BaseModel):
+    """La vuelta del modelo que se está escribiendo AHORA, trozo a trozo.
+
+    Sólo existe mientras el modelo escribe: al cerrarse la vuelta pasa a la
+    traza como un paso más, y si acabó pidiendo herramientas su texto no se
+    publica, como no se publicaba antes. Del razonamiento se cuenta cuánto
+    lleva, nunca qué dice: no está verificado y a veces trae cifras inventadas.
+    """
+
+    round: int
+    text: str = Field(description="Lo que lleva escrito de la respuesta.")
+    thinking_tokens: int = Field(description="Cuántos tokens lleva razonando.")
+
+
 class ChatJob(BaseModel):
-    """Una conversación, tal como está AHORA: se sondea mientras trabaja.
+    """Una conversación, tal como está AHORA: se escucha o se sondea mientras
+    trabaja.
 
     La traza es **acumulada**: crece entre sondeo y sondeo, así que cada
     herramienta que acaba se puede enseñar antes de que el modelo haya escrito
@@ -568,6 +584,14 @@ class ChatJob(BaseModel):
     steps: list[PasoDeLaTraza]
     result: ChatOutcome | None = Field(
         default=None, description="`null` mientras `status` no sea `done`."
+    )
+    live: LiveRound | None = Field(
+        default=None,
+        description=(
+            "La vuelta del modelo en curso, o `null` si no hay ninguna: en cola, "
+            "con una herramienta o terminada. Con respuestas grabadas, siempre "
+            "`null`: la respuesta llega de golpe."
+        ),
     )
 
 

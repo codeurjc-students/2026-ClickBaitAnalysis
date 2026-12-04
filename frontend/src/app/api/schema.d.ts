@@ -234,11 +234,12 @@ export interface paths {
         /**
          * Post Chat
          * @description Pregunta al asistente. Responde **al instante** con un id, y la
-         *     conversación sigue en segundo plano: se sondea con `GET /chat/{id}`.
+         *     conversación sigue en segundo plano: se escucha con `GET /chat/{id}/events`,
+         *     o se sondea con `GET /chat/{id}`.
          *
-         *     Ni SSE ni una petición bloqueante (decidido en H1, §12 de
-         *     `docs/arquitectura.md`): SSE dejaría la ruta fuera del contrato generado, y
-         *     un bucle con el 27B tarda 13–36 s, más ~36 s si Ollama arranca en frío.
+         *     No es una petición bloqueante (decidido en H1, §12 de
+         *     `docs/arquitectura.md`): un bucle con el 27B tarda 13–36 s, más ~36 s si
+         *     Ollama arranca en frío.
          *
          *     **Antes de aceptar, pregunta si hay asistente**, y si no, responde 503 con
          *     el motivo en vez de aceptar una conversación que va a fallar. Cuesta poco:
@@ -276,6 +277,37 @@ export interface paths {
          *     vive en memoria, no en el historial.
          */
         get: operations["get_chat_chat__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/{job_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chat Events
+         * @description La misma conversación, **en vivo**: se manda según cambia, sin sondear.
+         *
+         *     Dos eventos. `job` trae el `ChatJob` entero, igual que `GET /chat/{id}`: al
+         *     conectar, al cambiar de estado, con cada paso nuevo y al terminar; tras el
+         *     `job` con `done`, el stream se cierra. `live` trae sólo el `LiveRound` de la
+         *     vuelta que el modelo está escribiendo, como mucho uno cada 100 ms. Cada 15 s
+         *     sin novedades llega un comentario `: ping`, para que nada corte la conexión
+         *     durante un razonamiento largo.
+         *
+         *     Con respuestas grabadas no hay `live`: la respuesta llega de golpe, con el
+         *     último `job`. Quien no pueda escuchar puede sondear `GET /chat/{id}`: los
+         *     datos son los mismos.
+         */
+        get: operations["get_chat_events_chat__job_id__events_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -450,7 +482,8 @@ export interface components {
         };
         /**
          * ChatAccepted
-         * @description La conversación, aceptada: con este id se sondea `GET /chat/{id}`.
+         * @description La conversación, aceptada: con este id se escucha `GET /chat/{id}/events`
+         *     o se sondea `GET /chat/{id}`.
          */
         ChatAccepted: {
             /**
@@ -461,7 +494,8 @@ export interface components {
         };
         /**
          * ChatJob
-         * @description Una conversación, tal como está AHORA: se sondea mientras trabaja.
+         * @description Una conversación, tal como está AHORA: se escucha o se sondea mientras
+         *     trabaja.
          *
          *     La traza es **acumulada**: crece entre sondeo y sondeo, así que cada
          *     herramienta que acaba se puede enseñar antes de que el modelo haya escrito
@@ -481,6 +515,8 @@ export interface components {
             steps: (components["schemas"]["PasoModelo"] | components["schemas"]["PasoHerramientaPublicado"])[];
             /** @description `null` mientras `status` no sea `done`. */
             result?: components["schemas"]["ChatOutcome"] | null;
+            /** @description La vuelta del modelo en curso, o `null` si no hay ninguna: en cola, con una herramienta o terminada. Con respuestas grabadas, siempre `null`: la respuesta llega de golpe. */
+            live?: components["schemas"]["LiveRound"] | null;
         };
         /**
          * ChatOutcome
@@ -752,6 +788,29 @@ export interface components {
             recorded_at: string;
             /** Commit */
             commit: string;
+        };
+        /**
+         * LiveRound
+         * @description La vuelta del modelo que se está escribiendo AHORA, trozo a trozo.
+         *
+         *     Sólo existe mientras el modelo escribe: al cerrarse la vuelta pasa a la
+         *     traza como un paso más, y si acabó pidiendo herramientas su texto no se
+         *     publica, como no se publicaba antes. Del razonamiento se cuenta cuánto
+         *     lleva, nunca qué dice: no está verificado y a veces trae cifras inventadas.
+         */
+        LiveRound: {
+            /** Round */
+            round: number;
+            /**
+             * Text
+             * @description Lo que lleva escrito de la respuesta.
+             */
+            text: string;
+            /**
+             * Thinking Tokens
+             * @description Cuántos tokens lleva razonando.
+             */
+            thinking_tokens: number;
         };
         /**
          * Medidas
@@ -1560,6 +1619,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatJob"];
+                };
+            };
+            /** @description No hay ninguna conversación con ese id, o caducó. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Se superó el límite de peticiones. La cabecera `Retry-After` dice cuántos segundos esperar. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_chat_events_chat__job_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
                 };
             };
             /** @description No hay ninguna conversación con ese id, o caducó. */

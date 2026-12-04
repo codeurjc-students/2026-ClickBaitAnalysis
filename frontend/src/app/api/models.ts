@@ -176,4 +176,5 @@ export type PasoModelo = Esquemas['PasoModelo'];
 export type PasoHerramienta = Esquemas['PasoHerramientaPublicado'];
 export type Turno = Esquemas['Turno'];
 export type ChatOutcome = Esquemas['ChatOutcome'];
+export type LiveRound = Esquemas['LiveRound'];
 export type Disponibilidad = Esquemas['Disponibilidad'];
