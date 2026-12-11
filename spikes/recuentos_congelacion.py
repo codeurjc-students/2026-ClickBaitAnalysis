@@ -92,7 +92,7 @@ def zona(ruta: str) -> str:
         return "frontend (pruebas)"
     if ruta.startswith("frontend/src/"):
         return "frontend (servido)"
-    for carpeta in ("tests", "spikes", "docs", "docker", "despliegue", ".github"):
+    for carpeta in ("tests", "spikes", "docs", "docker", "deployment", ".github"):
         if ruta.startswith(f"{carpeta}/"):
             return carpeta
     return "raíz y configuración"

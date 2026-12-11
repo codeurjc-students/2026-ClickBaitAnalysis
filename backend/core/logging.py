@@ -6,7 +6,7 @@ Escribe por **stderr** porque el transporte stdio de MCP usa stdout, y baja
 `httpx` a WARNING porque sus trazas de nivel INFO llevan la URL entera, con la
 clave de Guardian y de NYT dentro.
 
-`avisar_si_faltan_claves` la llaman los dos arranques justo después (#259).
+`warn_if_keys_missing` la llaman los dos arranques justo después (#259).
 """
 
 import logging
@@ -48,7 +48,7 @@ def configure_logging():
     )
 
 
-def avisar_si_faltan_claves() -> None:
+def warn_if_keys_missing() -> None:
     """Un aviso en el registro con las claves de API sin configurar, si falta alguna.
 
     Desde #259 ninguna es obligatoria: sin ellas el proceso arranca, que es lo
@@ -56,7 +56,7 @@ def avisar_si_faltan_claves() -> None:
     tiene que verlo nada más arrancar, que es lo que antes hacía visible el
     fallo. Lleva los NOMBRES de las variables, nunca los valores.
     """
-    if claves := settings.claves_sin_configurar():
+    if keys := settings.unconfigured_keys():
         structlog.get_logger().warning(
-            "configuracion.claves_sin_configurar", claves=claves
+            "configuracion.claves_sin_configurar", claves=keys
         )

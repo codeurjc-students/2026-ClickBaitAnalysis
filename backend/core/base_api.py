@@ -7,7 +7,7 @@ los reintentos —sólo ante un timeout o un 503, y sólo si `MAX_RETRIES` los
 pide: Guardian y NYT no reintentan—, la cuenta de llamadas y la cuota restante.
 
 Y, desde #259, la clave: un cliente cuya API la pide declara su variable en
-`CLAVE`, y si no está configurada `make_request` no sale a la red y devuelve
+`KEY_SETTING`, y si no está configurada `make_request` no sale a la red y devuelve
 qué falta. Vive aquí y no en cada método de cada cliente porque es una regla
 que había que repetir a mano —en Hugging Face, en `classify` y en `zero_shot`;
 en Guardian, antes de `/tags`—, y un método nuevo la habría olvidado.
@@ -15,7 +15,7 @@ en Guardian, antes de `/tags`—, y un método nuevo la habría olvidado.
 Devuelve siempre un `ToolResult`: un fallo viaja como valor, no como excepción.
 Sus mensajes de error SON públicos —salen por `/analyze`, por
 `/tools/.../execute` y por las tools MCP—, así que dicen qué pasó con las
-palabras de `core/errores.py`, y el detalle (el cuerpo del proveedor, el texto
+palabras de `core/errors.py`, y el detalle (el cuerpo del proveedor, el texto
 de la excepción) va al log (#89).
 """
 
@@ -26,7 +26,7 @@ import httpx
 import structlog
 from aiolimiter import AsyncLimiter
 
-from backend.core.errores import describir_respuesta_http, falta_clave, mensaje_publico
+from backend.core.errors import describe_http_response, missing_key, public_message
 from backend.core.models import ToolResult
 
 log = structlog.get_logger()
@@ -40,7 +40,7 @@ class BaseAPI:
     # La variable de la clave, en las APIs que la piden (#259): con ella puesta y
     # sin `API_KEY`, `make_request` no hace la petición. Las que no piden clave,
     # como el tiempo u Ollama, la dejan en `None`.
-    CLAVE: str | None = None
+    KEY_SETTING: str | None = None
 
     # Variables para reintento
     MAX_RETRIES: int = 0  # Guardian/NYT NO reintentan
@@ -88,8 +88,8 @@ class BaseAPI:
 
         # Antes que nada: sin la clave que esta API pide, la petición daría un
         # 401 que parece una caída, o saldría con `Bearer None` (#259).
-        if self.CLAVE and not self.API_KEY:
-            return ToolResult.fail(falta_clave(self.CLAVE))
+        if self.KEY_SETTING and not self.API_KEY:
+            return ToolResult.fail(missing_key(self.KEY_SETTING))
 
         headers = {"Accept": "application/json"}
 
@@ -149,7 +149,7 @@ class BaseAPI:
                         detalle=str(error),
                     )
                     return ToolResult.fail(
-                        f"La llamada a la API externa {mensaje_publico(error)}."
+                        f"La llamada a la API externa {public_message(error)}."
                     )
                 except httpx.HTTPStatusError as e:
                     if e.response.status_code == 503 and attempt < self.MAX_RETRIES:
@@ -163,7 +163,7 @@ class BaseAPI:
                         cuerpo=e.response.text[:1000],
                     )
                     return ToolResult.fail(
-                        f"La API externa respondió {describir_respuesta_http(e)}."
+                        f"La API externa respondió {describe_http_response(e)}."
                     )
                 except Exception as error:
                     log.warning(
@@ -175,7 +175,7 @@ class BaseAPI:
                         traza="".join(traceback.format_exception(error)),
                     )
                     return ToolResult.fail(
-                        f"La llamada a la API externa {mensaje_publico(error)}."
+                        f"La llamada a la API externa {public_message(error)}."
                     )
 
         # El bucle siempre devuelve: en el último intento los tres manejadores

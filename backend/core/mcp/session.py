@@ -7,7 +7,7 @@ pedir que se desincronizaran.
 Vive en ``core/`` desde #137. Estuvo en ``api/`` por el orden en que se
 construyó el sistema, no por diseño: no importa nada de la fachada REST, y el
 agente de R13 necesita exactamente esto para descubrir herramientas. Desde
-``api/`` no podía usarlo — ``tests/test_arquitectura.py`` prohíbe que el núcleo
+``api/`` no podía usarlo — ``tests/test_architecture.py`` prohíbe que el núcleo
 importe de las fachadas.
 
 **Sesión por petición, no persistente.** Ni el catálogo ni la ejecución son
@@ -69,5 +69,5 @@ async def open_session(
         streamable_http_client(url, http_client=http_client) as (read, write, _),
         ClientSession(read, write) as session,
     ):
-        inicializacion = await session.initialize()
-        yield session, inicializacion
+        initialization = await session.initialize()
+        yield session, initialization

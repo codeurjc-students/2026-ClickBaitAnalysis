@@ -23,7 +23,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from backend.core.idioma import INGLES, detectar  # noqa: E402
+from backend.core.language import ENGLISH, detect_language  # noqa: E402
 from backend.integrations.nlp.factory import get_incoherence_detector  # noqa: E402
 
 # Cada caso: el titular, su cuerpo en inglés, el mismo en español y otro tema.
@@ -77,7 +77,7 @@ def condiciones(detector) -> None:
 
 async def main() -> None:
     # El modelo inglés, a propósito: es el que se mide frente al cuerpo traducido.
-    detector = get_incoherence_detector(INGLES)
+    detector = get_incoherence_detector(ENGLISH)
     condiciones(detector)
     print(f"\n{'titular':52} {'cuerpo':10} {'idioma':6} {'similitud':>9}  voto")
     for titular, *cuerpos in CASOS:
@@ -85,7 +85,7 @@ async def main() -> None:
             datos = (await detector.detect(titular, cuerpo)).unwrap()
             voto = "incoherente" if datos["incoherent"] else "coherente"
             print(
-                f"{titular[:52]:52} {nombre:10} {detectar(cuerpo):6} "
+                f"{titular[:52]:52} {nombre:10} {detect_language(cuerpo):6} "
                 f"{datos['similarity']:9.3f}  {voto}"
             )
 

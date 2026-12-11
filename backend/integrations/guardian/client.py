@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 from backend.config.settings import settings
 from backend.core.base_api import BaseAPI
-from backend.core.idioma import INGLES
+from backend.core.language import ENGLISH
 from backend.core.models import ToolResult
 
 
@@ -29,11 +29,11 @@ class GuardianAPI(BaseAPI):
         else None
     )
     API_KEY_PARAM = "api-key"
-    CLAVE = "GUARDIAN_API_KEY"
+    KEY_SETTING = "GUARDIAN_API_KEY"
 
     # El idioma que se dice de cada noticia (#263). No se pide: The Guardian
     # publica en inglés, que es lo que la pantalla daba por hecho de todas.
-    IDIOMA = INGLES
+    LANGUAGE = ENGLISH
 
     RATE_CALLS = 60
     RATE_PERIOD = 60
@@ -63,7 +63,7 @@ class GuardianAPI(BaseAPI):
             response.results[].webTitle  → title
             response.results[].webPublicationDate   → date
             response.results[].fields.trailText   → content
-            (`IDIOMA`, siempre inglés)  → language
+            (`LANGUAGE`, siempre inglés)  → language
 
         Returns:
             ToolResult.ok([{title, url, date, content, language}, ...]) si hay artículos.
@@ -113,7 +113,7 @@ class GuardianAPI(BaseAPI):
                 "url": article.get("webUrl"),
                 "date": article.get("webPublicationDate"),
                 "content": article.get("fields", {}).get("trailText"),
-                "language": self.IDIOMA,
+                "language": self.LANGUAGE,
             }
             for article in results
         ]

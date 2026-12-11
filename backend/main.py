@@ -10,10 +10,10 @@ import structlog
 from mcp.server.fastmcp import FastMCP
 
 from backend.analysis import tool as analysis_tool
-from backend.analysis.orchestrator import precalentar
+from backend.analysis.orchestrator import preheat
 from backend.config.settings import settings
 from backend.core import health
-from backend.core.logging import avisar_si_faltan_claves, configure_logging
+from backend.core.logging import configure_logging, warn_if_keys_missing
 from backend.integrations.discovery import discover_and_register
 
 log = structlog.get_logger()
@@ -22,7 +22,7 @@ mcp = FastMCP("tfg-mcp-server")
 
 # Integraciones: se descubren solas recorriendo backend/integrations/.
 # Añadir una fuente o una señal es crear su paquete; este fichero no se toca.
-integraciones = discover_and_register(mcp)
+integrations = discover_and_register(mcp)
 
 # Lo que NO es una integración se registra a mano: `discover_and_register` sólo
 # recorre `integrations/`, y estas dos no viven ahí ni envuelven nada externo.
@@ -37,10 +37,10 @@ integraciones = discover_and_register(mcp)
 health.register(mcp)
 analysis_tool.register(mcp)
 
-_HOSTS_LOCALES = ("127.0.0.1", "localhost", "::1")
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
-def precalentar_en_segundo_plano() -> threading.Thread:
+def preheat_in_background() -> threading.Thread:
     """Carga los modelos en otro hilo, mientras el servidor ya atiende (#267).
 
     No ANTES de servir, como hace la API (#125): fue lo primero que se probó,
@@ -57,23 +57,21 @@ def precalentar_en_segundo_plano() -> threading.Thread:
     servidor a mitad, el proceso termina sin esperar a la carga.
     """
 
-    def precalentar_y_registrar() -> None:
-        inicio = time.perf_counter()
-        tiempos = asyncio.run(precalentar())
+    def preheat_and_log() -> None:
+        start = time.perf_counter()
+        timings = asyncio.run(preheat())
         log.info(
             "mcp.preheat",
-            total_s=round(time.perf_counter() - inicio, 1),
-            **{senal: round(segundos, 1) for senal, segundos in tiempos.items()},
+            total_s=round(time.perf_counter() - start, 1),
+            **{signal: round(seconds, 1) for signal, seconds in timings.items()},
         )
 
-    hilo = threading.Thread(
-        target=precalentar_y_registrar, name="precalentado", daemon=True
-    )
-    hilo.start()
-    return hilo
+    thread = threading.Thread(target=preheat_and_log, name="precalentado", daemon=True)
+    thread.start()
+    return thread
 
 
-def configurar_red(servidor: FastMCP, host: str, puerto: int) -> None:
+def configure_network(server: FastMCP, host: str, port: int) -> None:
     """Dónde escucha el servidor, y la protección contra DNS rebinding que toca.
 
     FastMCP decide esa protección AL CONSTRUIRSE, con el host que tenga entonces:
@@ -93,10 +91,10 @@ def configurar_red(servidor: FastMCP, host: str, puerto: int) -> None:
     al importar, y leer la configuración al importar es lo que #87 quitó: así
     `main()` la lee al arrancar, y se puede probar sobre un servidor nuevo.
     """
-    servidor.settings.host = host
-    servidor.settings.port = puerto
-    if host not in _HOSTS_LOCALES:
-        servidor.settings.transport_security = None
+    server.settings.host = host
+    server.settings.port = port
+    if host not in _LOCAL_HOSTS:
+        server.settings.transport_security = None
 
 
 def main():
@@ -104,7 +102,7 @@ def main():
     configure_logging()
 
     # host/port los ignora el transporte stdio.
-    configurar_red(mcp, settings.mcp_host, settings.mcp_port)
+    configure_network(mcp, settings.mcp_host, settings.mcp_port)
 
     log.info(
         "server.start",
@@ -116,18 +114,18 @@ def main():
         log_format=settings.log_format,
         # Qué se descubrió. Si una integración falló al cargar, sus tools no
         # existen y el sistema queda degradado en silencio: aquí es donde se ve.
-        integraciones=list(integraciones.registered),
-        integraciones_fallidas=integraciones.failed or None,
+        integraciones=list(integrations.registered),
+        integraciones_fallidas=integrations.failed or None,
         # Las que no publican herramientas, como `llm/`: no es un fallo (#187).
-        integraciones_sin_herramientas=list(integraciones.without_tools) or None,
+        integraciones_sin_herramientas=list(integrations.without_tools) or None,
     )
-    avisar_si_faltan_claves()
+    warn_if_keys_missing()
 
     # Por el mismo ajuste que la API (#125). Sin él, desde Claude Desktop el
     # primer análisis cargaba los modelos dentro de la llamada y agotaba el
     # tiempo de espera del cliente (#267).
     if settings.preheat_models:
-        precalentar_en_segundo_plano()
+        preheat_in_background()
 
     mcp.run(transport=settings.mcp_transport)
 

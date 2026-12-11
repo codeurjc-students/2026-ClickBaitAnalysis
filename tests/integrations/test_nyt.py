@@ -7,15 +7,15 @@ from backend.core.models import ToolResult
 from backend.integrations.nyt import tool as nyt_tool
 from backend.integrations.nyt.client import NYTAPI
 
-BUSQUEDA = f"{NYTAPI.BASE_URL}articlesearch.json"
+SEARCH = f"{NYTAPI.BASE_URL}articlesearch.json"
 
 # Las que van contra la API real necesitan la clave de verdad. Se mira al
 # cargar el módulo, antes de que el fixture de abajo ponga la de prueba.
-CON_CLAVE_REAL = pytest.mark.skipif(not NYTAPI.API_KEY, reason="sin NYT_API_KEY")
+WITH_REAL_KEY = pytest.mark.skipif(not NYTAPI.API_KEY, reason="sin NYT_API_KEY")
 
 
 @pytest.fixture(autouse=True)
-def _clave_de_prueba_si_no_hay(monkeypatch):
+def _test_key_if_missing(monkeypatch):
     """Desde #259 la clave es opcional y el CI no la trae: sin ella el cliente
     no pide nada, así que las pruebas que hacen de NYT con `respx` reciben una
     de prueba. Una de verdad no se toca."""
@@ -24,17 +24,17 @@ def _clave_de_prueba_si_no_hay(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_sin_clave_no_pide_nada_y_dice_que_falta(monkeypatch):
+async def test_without_a_key_it_requests_nothing_and_says_it_is_missing(monkeypatch):
     """#259: sin clave el sistema arranca, y esta herramienta dice qué falta sin
     gastar una de sus 500 peticiones diarias. Como GNews (#235)."""
     monkeypatch.setattr(NYTAPI, "API_KEY", None)
     # La ruta, en el enrutador de ESTE `with`: con argumentos, `respx.mock`
     # crea uno nuevo, y `respx.get` la dejaría en el global, para las demás.
     with respx.mock(assert_all_called=False) as router:
-        busqueda = router.get(BUSQUEDA)
+        search_text = router.get(SEARCH)
         result = await NYTAPI().search_articles("technology")
 
-    assert not busqueda.called
+    assert not search_text.called
     assert not result.success
     assert "NYT_API_KEY" in result.error
 
@@ -106,26 +106,26 @@ async def test_search_articles_missing_docs_key():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("estado", [401, 429, 500])
-async def test_un_fallo_de_la_api_no_se_disfraza_de_sin_noticias(estado):
+@pytest.mark.parametrize("state", [401, 429, 500])
+async def test_an_api_failure_is_not_disguised_as_no_news(state):
     """#212, lo que #196 arregló en Guardian: con una clave mala, la cuota
     agotada o un error del servidor, el cliente decía «No articles found», y
     el agente, creyéndolo, gastaría cuota probando otros temas. El mensaje de
     `make_request` ya es público (#89): se devuelve ése."""
     with respx.mock:
         respx.get(f"{NYTAPI.BASE_URL}articlesearch.json").mock(
-            return_value=Response(estado, json={"response": {}})
+            return_value=Response(state, json={"response": {}})
         )
         api = NYTAPI()
         result = await api.search_articles("anything")
 
     assert not result.success
     assert "No articles found" not in result.error
-    assert str(estado) in result.error
+    assert str(state) in result.error
 
 
 @pytest.mark.asyncio
-async def test_el_error_publicado_no_lleva_la_clave_ni_la_url(monkeypatch):
+async def test_the_published_error_carries_neither_the_key_nor_the_url(monkeypatch):
     """El error sale por la tool MCP y por `/tools/.../execute`, así que es una
     salida pública (#163). La clave de NYT va en la URL, y el proveedor puede
     repetirla en su respuesta: no puede salir ni una cosa ni la otra."""
@@ -192,7 +192,7 @@ async def test_tracking_and_derived_quota(fake_payload):
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-@CON_CLAVE_REAL
+@WITH_REAL_KEY
 async def test_search_articles_valid_use():
 
     api = NYTAPI()
@@ -209,7 +209,7 @@ async def test_search_articles_valid_use():
 # COMPROBAR MANUALMENTE QUE EL TEMA SELECCIONADO NO EXISTE Y NO DEVUELVE RESULTADOS
 @pytest.mark.integration
 @pytest.mark.asyncio
-@CON_CLAVE_REAL
+@WITH_REAL_KEY
 async def test_search_articles_invalid_topic():
 
     api = NYTAPI()
@@ -222,7 +222,7 @@ async def test_search_articles_invalid_topic():
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_una_clave_mala_da_el_error_real(monkeypatch):
+async def test_a_bad_key_gives_the_real_error(monkeypatch):
     """#212, contra la API real: con una clave que no existe, NYT responde 401
     (medido el 2026-10-02), y eso no es «no hay noticias». La clave tampoco
     puede salir."""
@@ -237,19 +237,19 @@ async def test_una_clave_mala_da_el_error_real(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_un_tema_que_solo_dice_none_es_buscar_sin_tema(monkeypatch):
+async def test_a_topic_that_only_says_none_means_searching_without_topic(monkeypatch):
     """#197: el `topic` es opcional, y el modelo del agente puede escribir su
     ausencia como «None». Buscarlo como tema traería noticias sobre la palabra."""
-    recibido = []
+    received = []
 
-    async def buscar(self, topic=None, days=7):
-        recibido.append(topic)
+    async def search(self, topic=None, days=7):
+        received.append(topic)
         return ToolResult.ok([])
 
-    monkeypatch.setattr(NYTAPI, "search_articles", buscar)
+    monkeypatch.setattr(NYTAPI, "search_articles", search)
     mcp = FastMCP("test")
     nyt_tool.register(mcp)
 
     await mcp.call_tool("get_nyt_news", {"topic": "None"})
 
-    assert recibido == [None]
+    assert received == [None]

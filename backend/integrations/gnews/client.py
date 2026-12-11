@@ -13,12 +13,12 @@ Lo que no se deduce de aquí, medido con `spikes/noticias_es.py` (9 oct 2026):
 - Lo más reciente tiene unas 12 horas: el plan gratuito sirve con retraso.
 - La misma noticia llega a veces repetida (la búsqueda de hace 30 a 25 días
   trajo dos veces el mismo titular): se queda la primera de cada titular
-  (`_sin_repetidos`), como en NewsData.io.
+  (`_without_duplicates`), como en NewsData.io.
 - La cuota no sale en ninguna cabecera, así que la restante es la que cuenta
   este proceso (`DAILY_LIMIT`), como en NYT.
 - Una clave que no existe da 400 («You did not provide an API key.», como si
   faltara), no 401, y el cuerpo no la repite.
-- El idioma de cada noticia es el que se pidió (`IDIOMA`, #263), no el `lang`
+- El idioma de cada noticia es el que se pidió (`LANGUAGE`, #263), no el `lang`
   que trae cada una: con el filtro coinciden, y así lo dicen igual las cuatro
   fuentes. De ahí sale el `lang` de cada titular en la pantalla del asistente.
 
@@ -32,26 +32,26 @@ from datetime import UTC, datetime, timedelta
 
 from backend.config.settings import settings
 from backend.core.base_api import BaseAPI
-from backend.core.idioma import ESPANOL
+from backend.core.language import SPANISH
 from backend.core.models import ToolResult
 
 
-def _sin_repetidos(articulos: list[dict]) -> list[dict]:
+def _without_duplicates(articles: list[dict]) -> list[dict]:
     """La primera noticia de cada titular, en el orden en que llegaron.
 
     Las que no traen titular se quedan todas: no hay con qué compararlas. La
     misma regla está en el cliente de NewsData.io.
     """
-    vistos: set[str] = set()
-    unicos = []
-    for articulo in articulos:
-        titulo = articulo["title"]
-        if titulo is not None and titulo in vistos:
+    seen: set[str] = set()
+    unique = []
+    for article in articles:
+        title = article["title"]
+        if title is not None and title in seen:
             continue
-        if titulo is not None:
-            vistos.add(titulo)
-        unicos.append(articulo)
-    return unicos
+        if title is not None:
+            seen.add(title)
+        unique.append(article)
+    return unique
 
 
 class GNewsAPI(BaseAPI):
@@ -61,11 +61,11 @@ class GNewsAPI(BaseAPI):
         settings.gnews_api_key.get_secret_value() if settings.gnews_api_key else None
     )
     API_KEY_PARAM = "apikey"
-    CLAVE = "GNEWS_API_KEY"
+    KEY_SETTING = "GNEWS_API_KEY"
 
     # El idioma que se pide, y el que se dice de cada noticia (#263): una sola
     # constante, para que no puedan divergir.
-    IDIOMA = ESPANOL
+    LANGUAGE = SPANISH
 
     # El plan gratuito: una petición por segundo y 100 al día, con 30 días de
     # archivo (de ahí el tope de `days` en la herramienta).
@@ -90,7 +90,7 @@ class GNewsAPI(BaseAPI):
 
         Params enviados:
             - q: <topic> CONDICIONAL! (sólo en `/search`)
-            - lang: es (`IDIOMA`)
+            - lang: es (`LANGUAGE`)
             - max: 10 (el máximo del plan gratuito)
             - from: YYYY-MM-DDTHH:MM:SSZ
 
@@ -113,11 +113,11 @@ class GNewsAPI(BaseAPI):
         """
         # UTC explícito, como en NYT: la ventana no depende de la zona de la
         # máquina que ejecuta.
-        desde = datetime.now(UTC) - timedelta(days=days)
+        since = datetime.now(UTC) - timedelta(days=days)
         params = {
-            "lang": self.IDIOMA,
+            "lang": self.LANGUAGE,
             "max": 10,
-            "from": desde.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "from": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         if topic:
             params["q"] = topic
@@ -146,9 +146,9 @@ class GNewsAPI(BaseAPI):
                 # El `content` viene recortado en el plan gratuito: ver arriba.
                 "content": article.get("description"),
                 "source": (article.get("source") or {}).get("name"),
-                "language": self.IDIOMA,
+                "language": self.LANGUAGE,
             }
             for article in results
         ]
 
-        return ToolResult.ok(_sin_repetidos(articles))
+        return ToolResult.ok(_without_duplicates(articles))

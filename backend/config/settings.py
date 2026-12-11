@@ -13,7 +13,7 @@ de Guardian, NYT y Hugging Face eran obligatorias, y eso no protegía de nada:
 con la línea vacía, el proceso arrancaba igual.
 
 Los detectores NLP siguen sin importar este módulo, y lo vigila
-`tests/test_arquitectura.py`: reciben su configuración de la factoría, y así se
+`tests/test_architecture.py`: reciben su configuración de la factoría, y así se
 prueban sin montar nada.
 
 Cada campo lleva al lado el motivo de su valor por defecto. Desde el entorno,
@@ -27,21 +27,23 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Las señales que deciden con un umbral configurable (#93). Una lista CERRADA a
 # propósito: ver `nlp_thresholds`.
-UmbralConfigurable = Literal["detect_clickbait_lexical", "detect_clickbait_incoherence"]
+ConfigurableThreshold = Literal[
+    "detect_clickbait_lexical", "detect_clickbait_incoherence"
+]
 
 # Las que deciden con un umbral configurable EN ESPAÑOL (#230): sólo la
 # incoherencia. El léxico no analiza español —sus listas son de titulares en
 # inglés—, así que un umbral suyo en español sería un ajuste que no hace nada.
-UmbralConfigurableEnEspanol = Literal["detect_clickbait_incoherence"]
+ConfigurableThresholdInSpanish = Literal["detect_clickbait_incoherence"]
 
 # Las etiquetas del contrato de `detect_clickbait`: las que publica su
 # herramienta, y a las que `dedicated.py` traduce las del modelo. Van también
 # aquí porque este módulo no puede importar la señal; un test vigila que sean
-# las mismas (`tests/integrations/test_invocacion.py`).
-EtiquetaDeClickbait = Literal["clickbait", "factual news"]
+# las mismas (`tests/integrations/test_invocation.py`).
+ClickbaitLabel = Literal["clickbait", "factual news"]
 
 
-class ModeloConInvocacion(BaseModel):
+class ModelWithInvocation(BaseModel):
     """Un modelo con su modo de invocación (#159). Sólo para `detect_clickbait`.
 
     `labels` dice qué palabra del modelo corresponde a cada etiqueta del
@@ -55,17 +57,15 @@ class ModeloConInvocacion(BaseModel):
     task: Literal["text-classification", "zero-shot-classification"] = (
         "text-classification"
     )
-    labels: dict[str, EtiquetaDeClickbait] | None = None
+    labels: dict[str, ClickbaitLabel] | None = None
 
     @field_validator("labels")
     @classmethod
-    def _llevan_a_las_dos(
-        cls, labels: dict[str, EtiquetaDeClickbait] | None
-    ) -> dict[str, EtiquetaDeClickbait] | None:
+    def _lead_to_both(
+        cls, labels: dict[str, ClickbaitLabel] | None
+    ) -> dict[str, ClickbaitLabel] | None:
         """Si falta una etiqueta del contrato, el modelo nunca podría darla."""
-        if labels is not None and set(labels.values()) != set(
-            get_args(EtiquetaDeClickbait)
-        ):
+        if labels is not None and set(labels.values()) != set(get_args(ClickbaitLabel)):
             raise ValueError(
                 "las etiquetas tienen que llevar a «clickbait» y a «factual news»"
             )
@@ -95,7 +95,7 @@ class Settings(BaseSettings):
     gnews_api_key: SecretStr | None = None
     newsdata_api_key: SecretStr | None = None
 
-    def claves_sin_configurar(self) -> list[str]:
+    def unconfigured_keys(self) -> list[str]:
         """Las variables de las claves que faltan o están vacías, en su orden.
 
         Para el aviso del arranque (#259), que hace visible lo que antes hacía
@@ -106,9 +106,9 @@ class Settings(BaseSettings):
         nueva entra sola en el aviso.
         """
         return [
-            campo.upper()
-            for campo, definicion in type(self).model_fields.items()
-            if definicion.annotation == SecretStr | None and not getattr(self, campo)
+            field.upper()
+            for field, definition in type(self).model_fields.items()
+            if definition.annotation == SecretStr | None and not getattr(self, field)
         ]
 
     # DÓNDE corren los modelos: en el propio proceso o en la Inference API de
@@ -134,16 +134,16 @@ class Settings(BaseSettings):
     # Ojo con lo que implica: las medidas de la ficha se hicieron sobre el
     # modelo declarado, así que al sobrescribirlo **dejan de publicarse** — un
     # modelo puesto a mano es un experimento, no una señal caracterizada. Lo
-    # resuelve `ficha_efectiva` en la factoría.
+    # resuelve `effective_card` en la factoría.
     #
     # Desde #159, en `detect_clickbait` puede ser también un objeto con el modo
-    # de invocación y las etiquetas (`ModeloConInvocacion`), para poner un
+    # de invocación y las etiquetas (`ModelWithInvocation`), para poner un
     # zero-shot o un clasificador con otro vocabulario:
     #   NLP_MODELS='{"detect_clickbait": {"id": "facebook/bart-large-mnli",
     #                "task": "zero-shot-classification"}}'
     # En las demás señales no: el sentimiento no traduce etiquetas y la
     # incoherencia no usa `pipeline`. Así falla al arrancar.
-    nlp_models: dict[str, str | ModeloConInvocacion] = {}
+    nlp_models: dict[str, str | ModelWithInvocation] = {}
 
     # Lo mismo para los titulares en ESPAÑOL (#230), con la misma forma y las
     # mismas reglas. Vacío significa «el de la ficha en español», y una señal
@@ -156,23 +156,23 @@ class Settings(BaseSettings):
     # tono y la incoherencia): el léxico no analiza español, y el lineal no
     # tiene un id que cambiar: desde #231 es bilingüe, con los mismos pesos para
     # los dos idiomas. Eso lo decide la factoría.
-    nlp_models_es: dict[str, str | ModeloConInvocacion] = {}
+    nlp_models_es: dict[str, str | ModelWithInvocation] = {}
 
     @field_validator("nlp_models", "nlp_models_es")
     @classmethod
-    def _el_modo_solo_en_la_dedicada(
-        cls, modelos: dict[str, str | ModeloConInvocacion]
-    ) -> dict[str, str | ModeloConInvocacion]:
-        otras = sorted(
-            senal
-            for senal, modelo in modelos.items()
-            if isinstance(modelo, ModeloConInvocacion) and senal != "detect_clickbait"
+    def _mode_only_on_dedicated(
+        cls, models: dict[str, str | ModelWithInvocation]
+    ) -> dict[str, str | ModelWithInvocation]:
+        others = sorted(
+            signal
+            for signal, model in models.items()
+            if isinstance(model, ModelWithInvocation) and signal != "detect_clickbait"
         )
-        if otras:
+        if others:
             raise ValueError(
-                f"sólo `detect_clickbait` admite el modo de invocación; no {otras}"
+                f"sólo `detect_clickbait` admite el modo de invocación; no {others}"
             )
-        return modelos
+        return models
 
     # El UMBRAL con el que decide cada señal que corta por uno (#93), por si se
     # quiere probar otro sin tocar código. Vacío significa «el del detector»: el
@@ -186,18 +186,18 @@ class Settings(BaseSettings):
     #
     # El 0,5 del lineal no está, a propósito: con los pesos de hoy moverlo no
     # cambia nada —la mitad de los titulares no tiene pistas y reciben todos la
-    # misma probabilidad (`evaluation/eval_umbral_lineal.py`)—, así que se
+    # misma probabilidad (`evaluation/eval_linear_threshold.py`)—, así que se
     # decide al reentrenar, en #78.
     #
     # Las cifras de la ficha se midieron con el umbral por defecto: con otro,
-    # `ficha_efectiva` lo avisa, sin quitar las medidas (el modelo es el mismo).
-    nlp_thresholds: dict[UmbralConfigurable, float] = {}
+    # `effective_card` lo avisa, sin quitar las medidas (el modelo es el mismo).
+    nlp_thresholds: dict[ConfigurableThreshold, float] = {}
 
     # Los umbrales EN ESPAÑOL (#230). Vacío significa «el del detector», que es
     # el calibrado en inglés: el del español lo calibrará en TA1C la issue que
     # traiga el modelo (#233), como #92 hizo con el inglés.
     #   NLP_THRESHOLDS_ES='{"detect_clickbait_incoherence": 0.25}'
-    nlp_thresholds_es: dict[UmbralConfigurableEnEspanol, float] = {}
+    nlp_thresholds_es: dict[ConfigurableThresholdInSpanish, float] = {}
 
     # Cuántas pistas devuelve el lineal como explicación (#93). Sólo recorta lo
     # que se ENSEÑA: la probabilidad suma todas. `None` es el de la señal.
@@ -205,20 +205,20 @@ class Settings(BaseSettings):
 
     @field_validator("nlp_thresholds")
     @classmethod
-    def _el_lexico_cuenta_pistas(
-        cls, umbrales: dict[UmbralConfigurable, float]
-    ) -> dict[UmbralConfigurable, float]:
+    def _lexical_counts_cues(
+        cls, thresholds: dict[ConfigurableThreshold, float]
+    ) -> dict[ConfigurableThreshold, float]:
         """El umbral del léxico es un número de PISTAS: un entero desde 1.
 
         Con 0 todo sería clickbait, y con 1,5 la tarjeta diría «al menos 1,5
         pistas» cuando la regla es «al menos 2».
         """
-        lexico = umbrales.get("detect_clickbait_lexical")
-        if lexico is not None and (lexico < 1 or not float(lexico).is_integer()):
+        lexical = thresholds.get("detect_clickbait_lexical")
+        if lexical is not None and (lexical < 1 or not float(lexical).is_integer()):
             raise ValueError(
                 "el umbral del léxico es un número de pistas: un entero desde 1"
             )
-        return umbrales
+        return thresholds
 
     # Cargar los modelos NLP al arrancar en vez de en la primera petición.
     #
@@ -356,7 +356,7 @@ class Settings(BaseSettings):
     # llamadas diarias que admite NYT. Esto sí la acota pase lo que pase — como
     # mucho dos sondeos por minuto en todo el proceso, vengan de donde vengan.
     #
-    # Y no engaña a nadie, porque `Salud` lleva el `timestamp` DEL SONDEO y no
+    # Y no engaña a nadie, porque `Health` lleva el `timestamp` DEL SONDEO y no
     # el de la respuesta: quien la lee puede ver que es de hace medio minuto.
     # `0` desactiva la caché.
     health_cache_s: float = 30.0
@@ -372,7 +372,7 @@ class Settings(BaseSettings):
     # la conversación de la demostración, con las herramientas ejecutándose de
     # verdad (#265). Es el plan B de la defensa cuando no se puede usar la
     # máquina 2, y no es el defecto en ningún despliegue: se enciende a mano,
-    # con `compose.grabado.yaml`.
+    # con `compose.recorded.yaml`.
     llm_backend: Literal["ollama", "grabado"] | None = None
     # En despliegue, `http://host.docker.internal:11434`: el túnel inverso de
     # #181 escucha en 172.17.0.1:11434 del host, que es lo que ve el contenedor.
@@ -392,7 +392,7 @@ class Settings(BaseSettings):
     # El tope de salida de cada vuelta (#208), que cuenta el razonamiento y la
     # respuesta. Con historial, alguna vuelta se desbocaba: 2–2,5 min y miles de
     # tokens de razonamiento, o los 300 s de `llm_timeout` y la conversación
-    # perdida. Con el tope y la vuelta más del agente (`PEDIR_RESPUESTA`), en
+    # perdida. Con el tope y la vuelta más del agente (`ASK_FOR_ANSWER`), en
     # la comprobación final (40 conversaciones de cada lado, NYT y Guardian con
     # el historial máximo) la más larga bajó de 313 a 117 s, las fallidas de 2
     # a 0 y las vacías de 5 a 2. No evita las desbocadas, las ACOTA: siguieron
@@ -437,12 +437,12 @@ class Settings(BaseSettings):
     # misma sesión.
     llm_prompt: Literal["03-estricto", "04-preciso", "05-llano", "06-dato"] = "06-dato"
     # Qué grabación reproduce `llm_backend=grabado` (#265): el nombre de un
-    # fichero de `backend/integrations/llm/grabaciones/`, sin la extensión, como
+    # fichero de `backend/integrations/llm/recordings/`, sin la extensión, como
     # `llm_prompt` con los prompts. No es un `Literal`, y no falla al arrancar,
     # porque la grabación llega después del código —se graba en la A40 sobre el
     # commit que se sirve— y un asistente sin ella no debe tumbar el análisis:
     # si falta, `GET /agent` lo dice como un estado.
-    llm_grabacion: str = "demostracion"
+    llm_recording: str = "demostracion"
 
     # Los trabajos del chat, en memoria del proceso (#189).
     #

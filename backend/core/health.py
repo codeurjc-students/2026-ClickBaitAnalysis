@@ -32,21 +32,21 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 
 from backend.config.settings import settings
-from backend.core.errores import describir_error
+from backend.core.errors import describe_error
 from backend.core.observability import log_tool_invocation
-from backend.integrations.metadata import SOLO_LECTURA, tool_meta
+from backend.integrations.metadata import READ_ONLY, tool_meta
 
 PROBE_TIMEOUT = 5
 
 
-class Sonda(TypedDict):
+class Probe(TypedDict):
     """Resultado de sondear una integración."""
 
     reachable: bool
     error: str | None
 
 
-class Salud(TypedDict):
+class Health(TypedDict):
     """Estado agregado del sistema y de cada integración por separado.
 
     Se devuelven las dos cosas a propósito: el agregado sirve para un semáforo,
@@ -55,7 +55,7 @@ class Salud(TypedDict):
 
     status: Literal["ok", "degraded", "down"]
     timestamp: str
-    integrations: dict[str, Sonda]
+    integrations: dict[str, Probe]
 
 
 PROBES = {
@@ -75,13 +75,13 @@ PROBES = {
 # al sondear, no al importar (#259). Leída al importar, como hasta entonces,
 # una clave que faltara tumbaba el proceso entero, y una cambiada después no se
 # veía: el congelado al importar de #87, aquí.
-CLAVES = {"guardian": "guardian_api_key", "nyt": "nyt_api_key"}
+KEY_SETTINGS = {"guardian": "guardian_api_key", "nyt": "nyt_api_key"}
 
 
-async def _probe(url: str, params: dict | None = None) -> Sonda:
+async def _probe(url: str, params: dict | None = None) -> Probe:
     """Hace una petición ligera a una API y reporta si responde correctamente.
 
-    El `error` lo redacta `describir_error`, nunca se reenvía `str(exc)`. Medido
+    El `error` lo redacta `describe_error`, nunca se reenvía `str(exc)`. Medido
     el 2026-09-17 (#163): con un 401, el mensaje de httpx es «Client error '401
     Unauthorized' for url '…?api-key=…'» — la URL entera, y Guardian y NYT
     llevan la clave en ella. Y este texto es público: sale por `GET /health`, lo
@@ -99,7 +99,7 @@ async def _probe(url: str, params: dict | None = None) -> Sonda:
             response.raise_for_status()  # Evita tratar 4xx/5xx como respuesta aceptable
         return {"reachable": True, "error": None}
     except httpx.HTTPError as exc:
-        return {"reachable": False, "error": describir_error(exc)}
+        return {"reachable": False, "error": describe_error(exc)}
 
 
 def _aggregate_status(integrations: dict) -> Literal["ok", "degraded", "down"]:
@@ -112,21 +112,21 @@ def _aggregate_status(integrations: dict) -> Literal["ok", "degraded", "down"]:
     return "degraded"
 
 
-async def _sondear_una(nombre: str) -> Sonda:
+async def _probe_one(name: str) -> Probe:
     """Sondea una integración con su clave, o dice que no está configurada."""
-    configuracion = PROBES[nombre]
-    params = dict(configuracion.get("params", {}))
-    if nombre in CLAVES:
-        clave = getattr(settings, CLAVES[nombre])
-        if not clave:
+    configuration = PROBES[name]
+    params = dict(configuration.get("params", {}))
+    if name in KEY_SETTINGS:
+        key = getattr(settings, KEY_SETTINGS[name])
+        if not key:
             return {"reachable": False, "error": "no configurada"}
-        params["api-key"] = clave.get_secret_value()
-    return await _probe(configuracion["url"], params or None)
+        params["api-key"] = key.get_secret_value()
+    return await _probe(configuration["url"], params or None)
 
 
-async def _sondear() -> Salud:
+async def _probe_all() -> Health:
     """Pregunta de verdad a las tres APIs, en paralelo."""
-    results = await asyncio.gather(*(_sondear_una(nombre) for nombre in PROBES))
+    results = await asyncio.gather(*(_probe_one(name) for name in PROBES))
     integrations = dict(zip(PROBES, results, strict=True))
     return {
         "status": _aggregate_status(integrations),
@@ -135,12 +135,12 @@ async def _sondear() -> Salud:
     }
 
 
-_CERROJO = asyncio.Lock()
-_ultimo: Salud | None = None
-_vale_hasta: float = 0.0
+_LOCK = asyncio.Lock()
+_last: Health | None = None
+_valid_until: float = 0.0
 
 
-async def check_health() -> Salud:
+async def check_health() -> Health:
     """El estado de las integraciones, sondeado como mucho cada `health_cache_s`.
 
     Vive fuera de ``register`` porque lo consumen DOS fachadas: la tool MCP de
@@ -160,45 +160,45 @@ async def check_health() -> Salud:
     Ojo: la caché es **de este proceso**. La API y el servidor MCP son dos, así
     que cada uno tiene la suya y entre los dos pueden sondear el doble.
     """
-    global _ultimo, _vale_hasta
+    global _last, _valid_until
 
     if settings.health_cache_s <= 0:
-        return await _sondear()
+        return await _probe_all()
 
-    if _ultimo is not None and time.monotonic() < _vale_hasta:
-        return _ultimo
+    if _last is not None and time.monotonic() < _valid_until:
+        return _last
 
-    async with _CERROJO:
+    async with _LOCK:
         # Se vuelve a mirar ya dentro: si llegan diez peticiones a la vez, las
         # nueve que esperaban aquí encuentran el sondeo hecho. Sin esta segunda
         # comprobación harían diez sondeos en fila, que es el caso que más
         # importa —una pantalla que se abre en varias pestañas a la vez.
-        if _ultimo is not None and time.monotonic() < _vale_hasta:
-            return _ultimo
+        if _last is not None and time.monotonic() < _valid_until:
+            return _last
 
-        _ultimo = await _sondear()
-        _vale_hasta = time.monotonic() + settings.health_cache_s
-        return _ultimo
+        _last = await _probe_all()
+        _valid_until = time.monotonic() + settings.health_cache_s
+        return _last
 
 
-def olvidar_sondeo() -> None:
+def forget_probe() -> None:
     """Tira la caché.
 
     La usan las pruebas: es estado de módulo, así que sin esto lo que sondea un
     test se lo encuentra el siguiente y los dobles de `respx` del segundo no
     llegarían a usarse nunca.
     """
-    global _ultimo, _vale_hasta
-    _ultimo = None
-    _vale_hasta = 0.0
+    global _last, _valid_until
+    _last = None
+    _valid_until = 0.0
 
 
 def register(mcp: FastMCP):
     # `integration` sale None: vive en core/ y no envuelve ninguna fuente
     # externa. Es infraestructura, no una integración.
-    @mcp.tool(meta=tool_meta("Utilidades", __name__), annotations=SOLO_LECTURA)
+    @mcp.tool(meta=tool_meta("Utilidades", __name__), annotations=READ_ONLY)
     @log_tool_invocation
-    async def health_check() -> Salud:
+    async def health_check() -> Health:
         """Comprueba la salud de las apis haciendo una llamada a cada una
 
         Returns:

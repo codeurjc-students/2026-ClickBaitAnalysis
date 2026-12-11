@@ -162,7 +162,7 @@ def modelos_que_respondieron(analisis: list[dict]) -> list[dict]:
     """
     from huggingface_hub import constants
 
-    from backend.integrations.nlp.model_cards import ficha_declarada
+    from backend.integrations.nlp.model_cards import declared_card
 
     respondieron = sorted(
         {
@@ -174,7 +174,7 @@ def modelos_que_respondieron(analisis: list[dict]) -> list[dict]:
     )
     modelos = []
     for nombre, idioma in respondieron:
-        ficha = ficha_declarada(nombre, idioma)
+        ficha = declared_card(nombre, idioma)
         if ficha is None or ficha["model_id"] is None:
             continue  # el léxico y el lineal no tienen nada que descargar
         referencia = (

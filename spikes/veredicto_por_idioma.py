@@ -32,13 +32,13 @@ sys.path.insert(0, str(RAIZ))
 
 from sklearn.metrics import precision_recall_fscore_support  # noqa: E402
 
-from backend.core.idioma import INGLES, detectar  # noqa: E402
-from backend.evaluation.eval_incoherencia import cargar_pares  # noqa: E402
-from backend.evaluation.eval_veredicto import CACHE, POSITIVOS  # noqa: E402
+from backend.core.language import ENGLISH, detect_language  # noqa: E402
+from backend.evaluation.eval_incoherence import load_pairs  # noqa: E402
+from backend.evaluation.eval_verdict import CACHE, POSITIVES  # noqa: E402
 
 ANTES = CACHE.with_name(f"{CACHE.stem}.antes-229.json")
 INCOHERENCIA = "detect_clickbait_incoherence"
-VEREDICTOS_POSITIVOS = {veredicto.value for veredicto in POSITIVOS}
+VEREDICTOS_POSITIVOS = {veredicto.value for veredicto in POSITIVES}
 
 
 def leer(ruta: Path) -> tuple[str, dict[str, dict]]:
@@ -69,7 +69,7 @@ def prf(filas: list[dict]) -> str:
 def main() -> None:
     huella_antes, antes = leer(ANTES)
     huella_ahora, ahora = leer(CACHE)
-    pares = {par["id"]: par for par in cargar_pares()}
+    pares = {par["id"]: par for par in load_pairs()}
     print(f"antes: {ANTES.name} · huella {huella_antes} · {len(antes)} pares")
     print(f"ahora: {CACHE.name} · huella {huella_ahora} · {len(ahora)} pares")
     if set(antes) != set(ahora):
@@ -88,10 +88,10 @@ def main() -> None:
             continue
         comparables.append(identificador)
         par = pares[identificador]
-        titular = detectar(par["headline"])
-        cuerpo = detectar(par["content"])
+        titular = detect_language(par["headline"])
+        cuerpo = detect_language(par["content"])
         idiomas_del_titular[titular] += 1
-        if titular == INGLES:
+        if titular == ENGLISH:
             idiomas_del_cuerpo[cuerpo] += 1
 
         if fila_antes["similitud"] is not None and fila_ahora["similitud"] is not None:
@@ -102,9 +102,9 @@ def main() -> None:
         cambian = senales_que_cambian(fila_antes, fila_ahora)
         if not cambian and fila_antes["veredicto"] == fila_ahora["veredicto"]:
             causas["igual"] += 1
-        elif titular != INGLES:
+        elif titular != ENGLISH:
             causas[f"cambia: titular en «{titular}» (#229)"] += 1
-        elif cuerpo != INGLES and cambian == {INCOHERENCIA}:
+        elif cuerpo != ENGLISH and cambian == {INCOHERENCIA}:
             causas[f"cambia: cuerpo en «{cuerpo}», sólo la incoherencia (#229)"] += 1
         else:
             causas["cambia: SIN EXPLICAR"] += 1

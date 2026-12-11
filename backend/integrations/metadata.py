@@ -22,7 +22,7 @@ campo ``signal`` de las fichas de modelo.
 las anotaciones de cada tool, y sin declararlas MCP manda al cliente suponer lo
 peor: que puede modificar su entorno, y destruir. Todas las de este servidor
 sólo leen —traen noticias o analizan un titular—, así que todas llevan
-``SOLO_LECTURA``. Son pistas para el cliente, no una garantía: no protegen nada
+``READ_ONLY``. Son pistas para el cliente, no una garantía: no protegen nada
 por sí solas. Y no llegan al modelo del agente, que sólo recibe nombre,
 descripción y esquema, así que no cambian lo que elige.
 """
@@ -31,9 +31,9 @@ from typing import Any, Literal
 
 from mcp.types import ToolAnnotations
 
-# Se usa como ``@mcp.tool(meta=..., annotations=SOLO_LECTURA)``. Una herramienta
+# Se usa como ``@mcp.tool(meta=..., annotations=READ_ONLY)``. Una herramienta
 # que escribiera algo no la llevaría, y declararía en su lugar lo que hace.
-SOLO_LECTURA = ToolAnnotations(readOnlyHint=True)
+READ_ONLY = ToolAnnotations(readOnlyHint=True)
 
 # Cerradas a propósito: si hiciera falta una cuarta, es una decisión, no un
 # descuido de quien añade una tool.
@@ -41,7 +41,7 @@ SOLO_LECTURA = ToolAnnotations(readOnlyHint=True)
 #
 # Efecto secundario útil: «Señales de análisis» son exactamente las que llevan
 # ficha de modelo, así que la categoría predice si `model_cards` viene vacía o no.
-Categoria = Literal[
+Category = Literal[
     "Fuentes de contenido",
     "Señales de análisis",
     "Análisis completo",
@@ -49,25 +49,25 @@ Categoria = Literal[
 ]
 
 # Prefijo de los paquetes de integración, para recortarlo al derivar el origen.
-_PREFIJO = "backend.integrations."
+_PREFIX = "backend.integrations."
 
 
-def tool_meta(categoria: Categoria, modulo: str) -> dict[str, Any]:
+def tool_meta(category: Category, module: str) -> dict[str, Any]:
     """Construye el ``meta`` de una tool. Se usa como ``@mcp.tool(meta=...)``.
 
-    ``modulo`` es siempre ``__name__``: de ahí sale la integración. Para una
+    ``module`` es siempre ``__name__``: de ahí sale la integración. Para una
     herramienta del núcleo —fuera de ``backend/integrations/``— la integración
     es ``None``, que significa «no envuelve ninguna fuente externa».
 
     >>> tool_meta("Señales de análisis", "backend.integrations.nlp.tool")
     {'category': 'Señales de análisis', 'integration': 'nlp'}
     """
-    return {"category": categoria, "integration": _integracion_de(modulo)}
+    return {"category": category, "integration": _integration_of(module)}
 
 
-def _integracion_de(modulo: str) -> str | None:
+def _integration_of(module: str) -> str | None:
     """Saca el nombre del paquete de integración de un módulo, o None."""
-    if not modulo.startswith(_PREFIJO):
+    if not module.startswith(_PREFIX):
         return None
-    return modulo[len(_PREFIJO) :].split(".", 1)[0]
+    return module[len(_PREFIX) :].split(".", 1)[0]
     # Recorta el prefijo y coge la primera parte, que es el paquete de integración.

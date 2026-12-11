@@ -45,16 +45,16 @@ RUN pip install --no-cache-dir torch==2.14.0 --index-url https://download.pytorc
 
 # 3 · Modelos. Sólo las fichas: la capa se rehace cuando cambia model_cards.py,
 #     aunque sólo cambie un texto y ningún modelo. Desde #230 las fichas son
-#     por idioma e importan su tipo de core/idioma.py, que sólo usa `re`.
+#     por idioma e importan su tipo de core/language.py, que sólo usa `re`.
 COPY backend/__init__.py backend/
-COPY backend/core/__init__.py backend/core/idioma.py backend/core/
+COPY backend/core/__init__.py backend/core/language.py backend/core/
 COPY backend/integrations/__init__.py backend/integrations/
 COPY backend/integrations/nlp/__init__.py \
      backend/integrations/nlp/model_cards.py \
      backend/integrations/nlp/outputs.py \
      backend/integrations/nlp/
-COPY docker/hornear_modelos.py /tmp/
-RUN python /tmp/hornear_modelos.py && rm /tmp/hornear_modelos.py
+COPY docker/bake_models.py /tmp/
+RUN python /tmp/bake_models.py && rm /tmp/bake_models.py
 
 # 4 · El código, lo último porque es lo que más cambia.
 COPY backend/ backend/

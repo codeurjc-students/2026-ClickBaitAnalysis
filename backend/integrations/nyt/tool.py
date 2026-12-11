@@ -8,14 +8,14 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from backend.core.idioma import Idioma
+from backend.core.language import Language
 from backend.core.observability import log_tool_invocation
-from backend.core.texto import TextoOpcional
-from backend.integrations.metadata import SOLO_LECTURA, tool_meta
+from backend.core.text import OptionalText
+from backend.integrations.metadata import READ_ONLY, tool_meta
 from backend.integrations.nyt.client import NYTAPI
 
 
-class Articulo(TypedDict):
+class Article(TypedDict):
     """Un artículo del New York Times.
 
     Todos los campos son opcionales porque el cliente los extrae con ``.get()``.
@@ -31,21 +31,19 @@ class Articulo(TypedDict):
     url: str | None
     date: str | None
     content: str | None  # el `abstract`, lo que alimenta la incoherencia
-    language: Idioma  # el `lang` de su titular en la pantalla del asistente
+    language: Language  # el `lang` de su titular en la pantalla del asistente
 
 
 def register(mcp: FastMCP):
 
     api = NYTAPI()
 
-    @mcp.tool(
-        meta=tool_meta("Fuentes de contenido", __name__), annotations=SOLO_LECTURA
-    )
+    @mcp.tool(meta=tool_meta("Fuentes de contenido", __name__), annotations=READ_ONLY)
     @log_tool_invocation
     async def get_nyt_news(
         # «None» escrito como tema es buscar sin tema, no buscar la palabra (#197).
         topic: Annotated[
-            TextoOpcional,
+            OptionalText,
             Field(
                 description="Palabra(s) clave del tema a buscar, en inglés (ej. 'artificial intelligence', 'climate change'). Si se omite, devuelve las noticias más recientes.",
             ),
@@ -53,7 +51,7 @@ def register(mcp: FastMCP):
         days: int = Field(
             default=7, ge=1, le=30, description="Días hacia atrás desde hoy (1-30)."
         ),
-    ) -> list[Articulo]:
+    ) -> list[Article]:
         """Busca noticias del New York Times. Se puede indicar de hace cuantos días buscar(por defecto, última semana)
 
         Args:

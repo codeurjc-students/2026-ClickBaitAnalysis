@@ -22,11 +22,11 @@ _BASE = "http://127.0.0.1:8765"
 
 # Las que devuelven prosa formateada para leer, no datos: su esquema envuelto
 # en `result` es correcto, no una carencia.
-TOOLS_DE_TEXTO = {"get_alerts", "get_forecast"}
+TEXT_TOOLS = {"get_alerts", "get_forecast"}
 
 
 @asynccontextmanager
-async def sesion(mcp):
+async def session(mcp):
     """Abre una sesión MCP contra la app, sin abrir puertos."""
     app = mcp.streamable_http_app()
     async with (
@@ -42,19 +42,19 @@ async def sesion(mcp):
 
 
 @pytest.mark.asyncio
-async def test_todas_las_tools_publican_su_esquema_de_salida(servidor_mcp):
+async def test_all_tools_publish_their_output_schema(mcp_server):
     """Sin tipo declarado, MCP no publica `outputSchema` y el consumidor queda a
     ciegas: se comprobó que `-> dict` a secas lo deja en None."""
-    async with sesion(servidor_mcp) as s:
-        sin_esquema = [
+    async with session(mcp_server) as s:
+        without_schema = [
             t.name for t in (await s.list_tools()).tools if not t.outputSchema
         ]
 
-    assert sin_esquema == []
+    assert without_schema == []
 
 
 @pytest.mark.asyncio
-async def test_todas_las_tools_declaran_que_solo_leen():
+async def test_all_tools_declare_they_only_read():
     """#269: ninguna herramienta modifica nada —traen noticias o analizan un
     titular—, y cada una lo declara con `readOnlyHint`. Sin la anotación, MCP
     manda al cliente suponer lo contrario: que puede modificar, y además
@@ -66,26 +66,26 @@ async def test_todas_las_tools_declaran_que_solo_leen():
     del descubrimiento de integraciones."""
     from backend.main import mcp
 
-    herramientas = await mcp.list_tools()
+    tools = await mcp.list_tools()
 
-    assert "analyze_headline" in {herramienta.name for herramienta in herramientas}
-    sin_declarar = [
-        herramienta.name
-        for herramienta in herramientas
-        if not (herramienta.annotations and herramienta.annotations.readOnlyHint)
+    assert "analyze_headline" in {tool.name for tool in tools}
+    undeclared = [
+        tool.name
+        for tool in tools
+        if not (tool.annotations and tool.annotations.readOnlyHint)
     ]
-    assert sin_declarar == []
+    assert undeclared == []
 
 
 @pytest.mark.asyncio
-async def test_las_tools_de_datos_describen_sus_campos(servidor_mcp):
+async def test_data_tools_describe_their_fields(mcp_server):
     """Las que devuelven datos declaran sus campos; las de texto los envuelven.
 
     Un esquema con una sola propiedad `result` significa que la salida no es un
     objeto —una lista o una cadena— y MCP la envuelve. Correcto para las de
     texto; sospechoso para una señal de análisis, que sí tiene estructura.
     """
-    async with sesion(servidor_mcp) as s:
+    async with session(mcp_server) as s:
         tools = {t.name: t for t in (await s.list_tools()).tools}
 
     lexical = tools["detect_clickbait_lexical"]
@@ -99,25 +99,25 @@ async def test_las_tools_de_datos_describen_sus_campos(servidor_mcp):
     }
 
     # Las de texto sí van envueltas, y es lo esperado.
-    for nombre in TOOLS_DE_TEXTO:
-        assert list(tools[nombre].outputSchema["properties"]) == ["result"]
+    for name in TEXT_TOOLS:
+        assert list(tools[name].outputSchema["properties"]) == ["result"]
 
 
 @pytest.mark.asyncio
-async def test_una_lista_declara_el_tipo_de_sus_elementos(servidor_mcp):
+async def test_a_list_declares_the_type_of_its_elements(mcp_server):
     # Envuelta en `result` por no ser objeto, pero con el esquema del elemento
     # dentro: el consumidor sabe qué campos trae cada artículo.
-    async with sesion(servidor_mcp) as s:
+    async with session(mcp_server) as s:
         tools = {t.name: t for t in (await s.list_tools()).tools}
 
-    esquema = tools["get_nyt_news"].outputSchema
-    assert esquema["properties"]["result"]["type"] == "array"
-    articulo = esquema["$defs"]["Articulo"]
-    assert "print_headline" in articulo["properties"]
+    schema = tools["get_nyt_news"].outputSchema
+    assert schema["properties"]["result"]["type"] == "array"
+    article = schema["$defs"]["Article"]
+    assert "print_headline" in article["properties"]
 
 
 @pytest.mark.asyncio
-async def test_describe_models_no_publica_las_notas_de_operacion(servidor_mcp):
+async def test_describe_models_does_not_publish_operation_notes(mcp_server):
     """#211: lo que el agente recibe de `describe_models` son los límites de cada
     señal, no cómo se instala o se sirve. Las notas de operación —`torch` y
     `sentence-transformers` fuera de `requirements.txt`, la vía remota que no
@@ -126,22 +126,22 @@ async def test_describe_models_no_publica_las_notas_de_operacion(servidor_mcp):
     manda en un bloque por ficha."""
     from backend.integrations.nlp.model_cards import MODEL_CARDS
 
-    notas = {nota for ficha in MODEL_CARDS for nota in ficha["operation"]}
-    assert notas  # si no, el test no comprobaría nada
+    notes = {note for card in MODEL_CARDS for note in card["operation"]}
+    assert notes  # si no, el test no comprobaría nada
 
-    async with sesion(servidor_mcp) as s:
-        resultado = await s.call_tool("describe_models", {})
+    async with session(mcp_server) as s:
+        result = await s.call_tool("describe_models", {})
 
-    assert resultado.isError is False
-    fichas = resultado.structuredContent["result"]
-    assert fichas == [json.loads(bloque.text) for bloque in resultado.content]
-    for ficha in fichas:
-        assert "operation" not in ficha, ficha["signal"]
-        assert notas.isdisjoint(ficha["limitations"]), ficha["signal"]
+    assert result.isError is False
+    cards = result.structuredContent["result"]
+    assert cards == [json.loads(block.text) for block in result.content]
+    for card in cards:
+        assert "operation" not in card, card["signal"]
+        assert notes.isdisjoint(card["limitations"]), card["signal"]
 
 
 @pytest.mark.asyncio
-async def test_describe_models_publica_una_ficha_por_idioma(servidor_mcp, monkeypatch):
+async def test_describe_models_publishes_one_card_per_language(mcp_server, monkeypatch):
     """#230: una ficha por cada idioma que analiza cada señal, con la misma
     regla que la puerta. Hoy, todas en inglés, y en español la del lineal
     (bilingüe desde #231), la de la dedicada (#242) y la del tono (#233); un
@@ -150,48 +150,46 @@ async def test_describe_models_publica_una_ficha_por_idioma(servidor_mcp, monkey
 
     # Una sola sesión: la app sólo se puede arrancar una vez, y la
     # configuración se lee en cada llamada, así que basta cambiarla entre dos.
-    async with sesion(servidor_mcp) as s:
-        antes = (await s.call_tool("describe_models", {})).structuredContent["result"]
+    async with session(mcp_server) as s:
+        before = (await s.call_tool("describe_models", {})).structuredContent["result"]
         monkeypatch.setattr(
             settings,
             "nlp_models_es",
             {"detect_clickbait_incoherence": "prueba/multilingue"},
         )
-        despues = (await s.call_tool("describe_models", {})).structuredContent["result"]
+        after = (await s.call_tool("describe_models", {})).structuredContent["result"]
 
-    assert {ficha["signal"] for ficha in antes if ficha["language"] == "es"} == {
+    assert {card["signal"] for card in before if card["language"] == "es"} == {
         "detect_clickbait",
         "detect_clickbait_linear",
         "analyze_sentiment",
     }
-    nuevas = [ficha for ficha in despues if ficha not in antes]
-    assert [
-        (ficha["signal"], ficha["language"], ficha["model_id"]) for ficha in nuevas
-    ] == [("detect_clickbait_incoherence", "es", "prueba/multilingue")]
+    new = [card for card in after if card not in before]
+    assert [(card["signal"], card["language"], card["model_id"]) for card in new] == [
+        ("detect_clickbait_incoherence", "es", "prueba/multilingue")
+    ]
 
 
 # ----- El eje éxito/fallo lo lleva el protocolo -----
 
 
 @pytest.mark.asyncio
-async def test_una_ejecucion_correcta_devuelve_datos_estructurados(servidor_mcp):
-    async with sesion(servidor_mcp) as s:
-        resultado = await s.call_tool(
+async def test_a_successful_execution_returns_structured_data(mcp_server):
+    async with session(mcp_server) as s:
+        result = await s.call_tool(
             "detect_clickbait_lexical", {"headline": "10 Things You Won't Believe"}
         )
 
-    assert resultado.isError is False
+    assert result.isError is False
     # Estructurado, no una cadena que haya que parsear.
-    assert resultado.structuredContent["is_clickbait"] is True
-    assert resultado.structuredContent["matches"]
+    assert result.structuredContent["is_clickbait"] is True
+    assert result.structuredContent["matches"]
     # Y dice en qué idioma lo analizó (#230): lo lee el historial.
-    assert resultado.structuredContent["language"] == "en"
+    assert result.structuredContent["language"] == "en"
 
 
 @pytest.mark.asyncio
-async def test_las_herramientas_deciden_con_el_umbral_configurado(
-    servidor_mcp, monkeypatch
-):
+async def test_the_tools_decide_with_the_configured_threshold(mcp_server, monkeypatch):
     """#93 por la fachada MCP: el umbral y el tope se piden a la factoría en
     cada llamada, así que cambiarlos después de registrar las herramientas cambia
     lo que devuelven (la trampa de #87). La fachada REST, en `test_nlp.py`."""
@@ -200,42 +198,42 @@ async def test_las_herramientas_deciden_con_el_umbral_configurado(
     monkeypatch.setattr(settings, "nlp_thresholds", {"detect_clickbait_lexical": 2})
     monkeypatch.setattr(settings, "nlp_linear_top_cues", 1)
 
-    async with sesion(servidor_mcp) as s:
-        lexica = await s.call_tool(
+    async with session(mcp_server) as s:
+        lexical = await s.call_tool(
             "detect_clickbait_lexical", {"headline": "Spain wins the World Cup?"}
         )
-        lineal = await s.call_tool(
+        linear = await s.call_tool(
             "detect_clickbait_linear",
             {"headline": "10 amazing things you won't believe"},
         )
 
-    assert lexica.structuredContent["score"] == 1
-    assert lexica.structuredContent["is_clickbait"] is False
-    assert lexica.structuredContent["threshold"] == 2
-    assert len(lineal.structuredContent["top_cues"]) == 1
+    assert lexical.structuredContent["score"] == 1
+    assert lexical.structuredContent["is_clickbait"] is False
+    assert lexical.structuredContent["threshold"] == 2
+    assert len(linear.structuredContent["top_cues"]) == 1
 
 
 @pytest.mark.asyncio
-async def test_un_fallo_de_la_tool_marca_isError(servidor_mcp):
+async def test_a_tool_failure_sets_isError(mcp_server):
     """El caso que motivó el cambio.
 
     Antes, un titular vacío devolvía el mensaje de error por el mismo canal que
     un resultado válido, con `isError` a False: desde fuera era indistinguible
     de un éxito. Ahora la tool lanza y el protocolo lo marca.
     """
-    async with sesion(servidor_mcp) as s:
-        resultado = await s.call_tool("detect_clickbait_lexical", {"headline": "   "})
+    async with session(mcp_server) as s:
+        result = await s.call_tool("detect_clickbait_lexical", {"headline": "   "})
 
-    assert resultado.isError is True
-    assert resultado.structuredContent is None
+    assert result.isError is True
+    assert result.structuredContent is None
     # El motivo sigue siendo legible para quien lo reciba.
-    assert "vacío" in resultado.content[0].text
+    assert "vacío" in result.content[0].text
 
 
 @pytest.mark.asyncio
-async def test_un_parametro_invalido_tambien_marca_isError(servidor_mcp):
+async def test_an_invalid_parameter_also_sets_isError(mcp_server):
     # Este ya funcionaba: lo valida la capa MCP antes de llegar a la tool.
-    async with sesion(servidor_mcp) as s:
-        resultado = await s.call_tool("detect_clickbait_lexical", {"mal": "parametro"})
+    async with session(mcp_server) as s:
+        result = await s.call_tool("detect_clickbait_lexical", {"mal": "parametro"})
 
-    assert resultado.isError is True
+    assert result.isError is True

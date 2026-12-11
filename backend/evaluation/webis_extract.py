@@ -17,7 +17,7 @@ QUÉ SE GUARDA, Y POR QUÉ CADA COSA
   exactos.
 - ``truthJudgments`` — los CINCO juicios individuales, no sólo su media. Es lo
   que permite medir el acuerdo entre anotadores y, con él, el techo de la tarea
-  (ver ``eval_ambiguedad``). Sin esto, un F1 de 0,63 no se puede interpretar.
+  (ver ``eval_ambiguity``). Sin esto, un F1 de 0,63 no se puede interpretar.
 - ``targetTitle`` va al fichero de cuerpos y **no** al de titulares, a propósito:
   es el titular del artículo, distinto del tuit el 75 % de las veces, y la
   anotación humana se hizo sobre el TUIT. Usarlo con esa etiqueta sería etiquetar
@@ -36,58 +36,62 @@ import sys
 import zipfile
 from pathlib import Path
 
-_RAIZ = Path(__file__).resolve().parents[2]
+_ROOT = Path(__file__).resolve().parents[2]
 
-DESTINO_TITULARES = _RAIZ / "data" / "external" / "webis17_validation170630.jsonl.gz"
-DESTINO_CUERPOS = _RAIZ / "var" / "webis" / "webis17_validation170630_cuerpos.jsonl.gz"
+HEADLINES_DESTINATION = (
+    _ROOT / "data" / "external" / "webis17_validation170630.jsonl.gz"
+)
+BODIES_DESTINATION = (
+    _ROOT / "var" / "webis" / "webis17_validation170630_cuerpos.jsonl.gz"
+)
 
 # El zip se llama «train-170630» pero la carpeta de dentro dice «validation»: es
 # la nomenclatura del Clickbait Challenge, donde el 170331 es el split de
 # entrenamiento y éste el de validación. Son DISJUNTOS (medido: 1 titular en
 # común de 2.380), así que no es una versión mayor del que ya teníamos, es el
 # otro trozo. Confundirlos llevaría a evaluar un modelo sobre su entrenamiento.
-CARPETA = "clickbait17-validation-170630"
+FOLDER = "clickbait17-validation-170630"
 
 
-def extraer(zip_path: Path) -> dict:
+def extract(zip_path: Path) -> dict:
     """Escribe los dos ficheros y devuelve el recuento."""
     z = zipfile.ZipFile(zip_path)
 
-    with z.open(f"{CARPETA}/truth.jsonl") as f:
-        verdad = {}
-        for linea in f:
-            registro = json.loads(linea)
-            verdad[registro["id"]] = registro
+    with z.open(f"{FOLDER}/truth.jsonl") as f:
+        truth = {}
+        for line in f:
+            record = json.loads(line)
+            truth[record["id"]] = record
 
-    DESTINO_TITULARES.parent.mkdir(parents=True, exist_ok=True)
-    DESTINO_CUERPOS.parent.mkdir(parents=True, exist_ok=True)
+    HEADLINES_DESTINATION.parent.mkdir(parents=True, exist_ok=True)
+    BODIES_DESTINATION.parent.mkdir(parents=True, exist_ok=True)
 
-    escritos = vacios = sin_etiqueta = 0
+    written = empties = unlabeled = 0
     with (
-        z.open(f"{CARPETA}/instances.jsonl") as f,
-        gzip.open(DESTINO_TITULARES, "wt", encoding="utf-8") as ft,
-        gzip.open(DESTINO_CUERPOS, "wt", encoding="utf-8") as fc,
+        z.open(f"{FOLDER}/instances.jsonl") as f,
+        gzip.open(HEADLINES_DESTINATION, "wt", encoding="utf-8") as ft,
+        gzip.open(BODIES_DESTINATION, "wt", encoding="utf-8") as fc,
     ):
-        for linea in f:
-            registro = json.loads(linea)
-            etiqueta = verdad.get(registro["id"])
-            if etiqueta is None:
-                sin_etiqueta += 1
+        for line in f:
+            record = json.loads(line)
+            label = truth.get(record["id"])
+            if label is None:
+                unlabeled += 1
                 continue
 
-            headline = " ".join(registro["postText"]).strip()
+            headline = " ".join(record["postText"]).strip()
             if not headline:
-                vacios += 1
+                empties += 1
                 continue
 
             ft.write(
                 json.dumps(
                     {
-                        "id": registro["id"],
+                        "id": record["id"],
                         "headline": headline,
-                        "label": 1 if etiqueta["truthClass"] == "clickbait" else 0,
-                        "truthMean": etiqueta["truthMean"],
-                        "truthJudgments": etiqueta["truthJudgments"],
+                        "label": 1 if label["truthClass"] == "clickbait" else 0,
+                        "truthMean": label["truthMean"],
+                        "truthJudgments": label["truthJudgments"],
                     },
                     ensure_ascii=False,
                 )
@@ -96,17 +100,17 @@ def extraer(zip_path: Path) -> dict:
             fc.write(
                 json.dumps(
                     {
-                        "id": registro["id"],
-                        "targetTitle": registro.get("targetTitle", ""),
-                        "paragraphs": registro.get("targetParagraphs", []),
+                        "id": record["id"],
+                        "targetTitle": record.get("targetTitle", ""),
+                        "paragraphs": record.get("targetParagraphs", []),
                     },
                     ensure_ascii=False,
                 )
                 + "\n"
             )
-            escritos += 1
+            written += 1
 
-    return {"escritos": escritos, "vacios": vacios, "sin_etiqueta": sin_etiqueta}
+    return {"escritos": written, "vacios": empties, "sin_etiqueta": unlabeled}
 
 
 if __name__ == "__main__":
@@ -114,17 +118,17 @@ if __name__ == "__main__":
         print(__doc__.strip().splitlines()[-1].strip())
         raise SystemExit(1)
 
-    origen = Path(sys.argv[1])
-    if not origen.exists():
-        print(f"no encuentro {origen}")
+    source = Path(sys.argv[1])
+    if not source.exists():
+        print(f"no encuentro {source}")
         print("Descárgalo de https://zenodo.org/records/5530410 (CC BY 4.0)")
         raise SystemExit(1)
 
-    resultado = extraer(origen)
-    print(f"{resultado['escritos']} instancias escritas")
-    if resultado["vacios"]:
-        print(f"  {resultado['vacios']} descartadas por tener postText vacío")
-    if resultado["sin_etiqueta"]:
-        print(f"  {resultado['sin_etiqueta']} descartadas por no tener etiqueta")
-    for destino in (DESTINO_TITULARES, DESTINO_CUERPOS):
-        print(f"  {destino.stat().st_size / 1e6:8.2f} MB  {destino}")
+    result = extract(source)
+    print(f"{result['escritos']} instancias escritas")
+    if result["vacios"]:
+        print(f"  {result['vacios']} descartadas por tener postText vacío")
+    if result["sin_etiqueta"]:
+        print(f"  {result['sin_etiqueta']} descartadas por no tener etiqueta")
+    for destination in (HEADLINES_DESTINATION, BODIES_DESTINATION):
+        print(f"  {destination.stat().st_size / 1e6:8.2f} MB  {destination}")

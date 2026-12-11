@@ -127,8 +127,8 @@ sys.path.insert(0, str(RAIZ))
 # con las partes de éste en la línea de órdenes fallarían. Se importan con la
 # línea vacía y se devuelve después.
 _ARGUMENTOS, sys.argv = sys.argv, sys.argv[:1]
-from backend.agent import agente, prompts  # noqa: E402
-from backend.agent.agente import Configuracion, responder  # noqa: E402
+from backend.agent import agent, prompts  # noqa: E402
+from backend.agent.agent import AgentConfig, respond  # noqa: E402
 from backend.config.settings import Settings  # noqa: E402
 from backend.core.mcp import session as mcp_session  # noqa: E402
 from backend.integrations.llm.ollama import OllamaClient  # noqa: E402
@@ -206,20 +206,20 @@ class OllamaComoElSpike(OllamaClient):
         return await super().make_request(endpoint, method, params=params, json=json)
 
 
-def _config(think: bool | None, **cambios) -> Configuracion:
+def _config(think: bool | None, **cambios) -> AgentConfig:
     clase = OllamaComoElSpike if think is None else OllamaClient
-    return Configuracion(
+    return AgentConfig(
         backend=clase(URL, MODELO, num_ctx=NUM_CTX, keep_alive="10m", timeout=300.0),
         servers=[_SERVIDOR_URL],
-        prompt=prompts.cargar(PROMPT),
+        prompt=prompts.load(PROMPT),
         discovery_timeout=10.0,
         # Las señales locales cargan su modelo la primera vez que se usan.
         execute_timeout=120.0,
         think=bool(think),
         # El aviso del historial llegó en #192; sin él, como se midió #188.
-        aviso_historial=None,
+        history_notice=None,
         # Y pedir la respuesta cuando sale vacía, en #208: también apagado.
-        pedir_respuesta_si_vacia=None,
+        ask_for_answer_if_empty=None,
         **cambios,
     )
 
@@ -237,7 +237,7 @@ def _mediana(valores: list[float]) -> float:
 
 async def contexto(registro: dict) -> None:
     config = _config(False)
-    catalogo = await agente._descubrir(config)
+    catalogo = await agent._discover(config)
     herramientas = [herramienta for herramienta, _ in catalogo.values()]
     sistema = {"role": "system", "content": config.prompt}
     usuario = {"role": "user", "content": "¿Es clickbait 'You Won't Believe What Happened Next'?"}
@@ -282,12 +282,12 @@ async def contexto(registro: dict) -> None:
 
 
 async def _elegir(
-    categoria: str, consulta: str, aceptables: set[str], config: Configuracion
+    categoria: str, consulta: str, aceptables: set[str], config: AgentConfig
 ) -> dict:
     """Una consulta cortada donde diga `config`: qué pide el modelo y si acierta.
 
     Sin herramientas aceptables, acierta si no pide ninguna."""
-    resultado = await responder(consulta, [], config)
+    resultado = await respond(consulta, [], config)
     vuelta = next((paso for paso in resultado["steps"] if paso["kind"] == "model"), None)
     pedidas = set(vuelta["tool_calls"]) if vuelta else set()
     acierto = (not pedidas) if not aceptables else bool(pedidas & aceptables)
@@ -423,7 +423,7 @@ async def bucles(registro: dict) -> None:
 
     print("\n== bucles completos, think false, resultados enteros")
     for nombre, consulta, historial in BUCLES:
-        resumen = _resumen_bucle(nombre, await responder(consulta, historial, _config(False)))
+        resumen = _resumen_bucle(nombre, await respond(consulta, historial, _config(False)))
         registro["bucles"]["enteros"].append(resumen)
         _imprimir_bucle(resumen, "entero")
         _guardar(registro)
@@ -435,7 +435,7 @@ async def bucles(registro: dict) -> None:
     ]
     print(f"\n== los que devolvieron más de {RECORTE} caracteres, recortados a esa cifra: {[nombre for nombre, _, _ in grandes]}")
     for nombre, consulta, historial in grandes:
-        resultado = await responder(consulta, historial, _config(False, max_result_chars=RECORTE))
+        resultado = await respond(consulta, historial, _config(False, max_result_chars=RECORTE))
         resumen = _resumen_bucle(nombre, resultado)
         registro["bucles"]["recortados"].append(resumen)
         _imprimir_bucle(resumen, f"recortado a {RECORTE}")
@@ -445,7 +445,7 @@ async def bucles(registro: dict) -> None:
     for nombre, consulta, historial in BUCLES:
         if nombre not in BUCLES_CON_THINK:
             continue
-        resumen = _resumen_bucle(nombre, await responder(consulta, historial, _config(True)))
+        resumen = _resumen_bucle(nombre, await respond(consulta, historial, _config(True)))
         registro["bucles"]["con_think"].append(resumen)
         _imprimir_bucle(resumen, "think true")
         _guardar(registro)
@@ -462,7 +462,7 @@ async def definitiva(registro: dict) -> None:
     registro["bucles"] = {"con_think": []}
     print("\n== bucles completos, think true, resultados enteros")
     for nombre, consulta, historial in BUCLES:
-        resumen = _resumen_bucle(nombre, await responder(consulta, historial, _config(True)))
+        resumen = _resumen_bucle(nombre, await respond(consulta, historial, _config(True)))
         registro["bucles"]["con_think"].append(resumen)
         _imprimir_bucle(resumen, "think true")
         _guardar(registro)
@@ -495,7 +495,7 @@ async def cuerpo(registro: dict) -> None:
     filas = []
     for consulta in consultas:
         for repeticion in range(1, REPETICIONES_SIN_CUERPO + 1):
-            resultado = await responder(consulta, [], _config(True, max_rounds=1))
+            resultado = await respond(consulta, [], _config(True, max_rounds=1))
             llamadas = [paso for paso in resultado["steps"] if paso["kind"] == "tool"]
             analisis = [paso for paso in llamadas if paso["name"] == "analyze_headline"]
             if not analisis:
@@ -876,7 +876,7 @@ def _las_26_y_las_de_espanol() -> list[tuple[str, str, set[str]]]:
     )
 
 
-def _config_produccion(prompt: str, **cambios) -> Configuracion:
+def _config_produccion(prompt: str, **cambios) -> AgentConfig:
     """El agente como lo monta la API (`api/chat.py`), con los valores por
     defecto de `Settings`, que son los de producción: el compose sólo fija el
     backend y la URL. Cambian el servidor —el túnel propio— y los cortes de
@@ -892,7 +892,7 @@ def _config_produccion(prompt: str, **cambios) -> Configuracion:
         presence_penalty=defecto["llm_presence_penalty"],
         num_predict=defecto["llm_num_predict"],
     )
-    return Configuracion(
+    return AgentConfig(
         backend=backend,
         servers=[_SERVIDOR_URL],
         prompt=prompt,
@@ -952,7 +952,7 @@ def _preparar_cierre() -> dict:
     if distintas:
         raise SystemExit(f"ABORTADO: `antes` no es lo de {TAG_ANTES} en {distintas}.")
 
-    prompt_nuevo = prompts.cargar(PROMPT_CIERRE)
+    prompt_nuevo = prompts.load(PROMPT_CIERRE)
     if prompt_nuevo.count(PROMPT_NUEVO) != 1:
         raise SystemExit(f"ABORTADO: el párrafo nuevo no está una vez en `{PROMPT_CIERRE}`.")
     prompt_viejo = prompt_nuevo.replace(PROMPT_NUEVO, PROMPT_ANTES)
@@ -1035,7 +1035,7 @@ async def cierre(registro: dict) -> None:
 
     print("\n== conversaciones completas en español, con `nuevo`")
     for nombre, consulta in CONVERSACIONES_ES:
-        resultado = await responder(consulta, [], _config_produccion(versiones["nuevo"]["prompt"]))
+        resultado = await respond(consulta, [], _config_produccion(versiones["nuevo"]["prompt"]))
         resumen = _resumen_bucle(nombre, resultado)
         registro["cierre"]["conversaciones"].append(resumen)
         _imprimir_bucle(resumen, "nuevo")
@@ -1055,8 +1055,8 @@ def _preparar_dato() -> dict:
     `06-dato` tiene que ser `05-llano` más un párrafo y nada más, como exige
     también `tests/agent/test_prompts.py`: si divergieran en algo más, no se
     sabría a qué atribuir la diferencia."""
-    antes = prompts.cargar(PROMPT_CIERRE)
-    nuevo = prompts.cargar(PROMPT_DATO)
+    antes = prompts.load(PROMPT_CIERRE)
+    nuevo = prompts.load(PROMPT_DATO)
     comun = len(os.path.commonprefix([antes, nuevo]))
     anadido = nuevo[comun : comun + len(nuevo) - len(antes)]
     if not anadido.strip() or nuevo[:comun] + nuevo[comun + len(anadido) :] != antes:

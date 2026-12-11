@@ -136,13 +136,13 @@ async def test_get_forecast(fake_forecast_periods):
 
 
 @pytest.mark.asyncio
-async def test_las_coordenadas_se_piden_con_cuatro_decimales():
+async def test_coordinates_are_requested_with_four_decimals():
     """NWS responde 301 hacia la coordenada redondeada a cuatro decimales, y
     `make_request` no sigue redirecciones: con (40.712776, -74.005974) salía
     «Unable to find requested zone» con una zona que existe. Comprobado contra
     `api.weather.gov` el 21 nov 2026, en la revisión de antes de congelar."""
     with respx.mock:
-        ruta = respx.get("https://api.weather.gov/points/40.7128,-74.006").mock(
+        path = respx.get("https://api.weather.gov/points/40.7128,-74.006").mock(
             return_value=Response(
                 200,
                 json={
@@ -153,10 +153,10 @@ async def test_las_coordenadas_se_piden_con_cuatro_decimales():
             )
         )
 
-        zona = await WeatherAPI().get_zone_by_points(40.712776, -74.005974)
+        zone = await WeatherAPI().get_zone_by_points(40.712776, -74.005974)
 
-    assert ruta.called
-    assert zona.success
+    assert path.called
+    assert zone.success
 
 
 @pytest.mark.asyncio

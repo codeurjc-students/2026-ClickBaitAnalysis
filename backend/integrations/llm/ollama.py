@@ -28,12 +28,12 @@ se midieron sin mandarlos: repetirlos tiene que seguir midiendo lo mismo.
 El tope de salida (`num_predict`, #208) también se manda sólo si se da: cuenta
 el razonamiento y la respuesta. Cuando Ollama para por él, o por la ventana
 llena, lo dice con `done_reason: "length"`, y la respuesta sale marcada como
-`cortada`: puede traer media frase que parecería una respuesta entera.
+`truncated`: puede traer media frase que parecería una respuesta entera.
 
-**En vivo sólo si alguien escucha** (`al_trozo`): entonces se pide con
+**En vivo sólo si alguien escucha** (`on_chunk`): entonces se pide con
 `stream: True` y se avisa de cada trozo, y al final se monta lo mismo que daría
-la respuesta entera, así que el agente recibe la misma `Respuesta`. Sin
-`al_trozo` va el camino de siempre, por `make_request`: los guiones de
+la respuesta entera, así que el agente recibe la misma `LLMResponse`. Sin
+`on_chunk` va el camino de siempre, por `make_request`: los guiones de
 `spikes/` llaman así, y repetirlos tiene que seguir midiendo lo mismo.
 """
 
@@ -45,16 +45,16 @@ import httpx
 import structlog
 
 from backend.core.base_api import BaseAPI
-from backend.core.errores import describir_respuesta_http, mensaje_publico
+from backend.core.errors import describe_http_response, public_message
 from backend.core.models import ToolResult
 from backend.integrations.llm.base import (
-    AlTrozo,
-    Disponibilidad,
-    Herramienta,
-    LlamadaHerramienta,
+    Availability,
     LLMBackend,
-    Mensaje,
-    Respuesta,
+    LLMResponse,
+    Message,
+    OnChunk,
+    ToolCall,
+    ToolSpec,
 )
 
 log = structlog.get_logger()
@@ -62,7 +62,7 @@ log = structlog.get_logger()
 # La disponibilidad se pregunta cada vez que hace falta: una conexión rechazada
 # se sabe en 0,1 ms (#181). Si en dos segundos no contesta, para quien espera es
 # lo mismo que apagado.
-CORTE_DISPONIBILIDAD = 2.0
+AVAILABILITY_CUTOFF = 2.0
 
 
 class OllamaClient(BaseAPI, LLMBackend):
@@ -94,35 +94,33 @@ class OllamaClient(BaseAPI, LLMBackend):
 
     async def chat(
         self,
-        messages: list[Mensaje],
-        tools: list[Herramienta],
+        messages: list[Message],
+        tools: list[ToolSpec],
         *,
         think: bool = False,
-        al_trozo: AlTrozo | None = None,
+        on_chunk: OnChunk | None = None,
     ) -> ToolResult:
-        cuerpo: dict = {
+        body: dict = {
             "model": self.model,
-            "messages": [_mensaje_a_ollama(mensaje) for mensaje in messages],
-            "stream": al_trozo is not None,
+            "messages": [_message_to_ollama(message) for message in messages],
+            "stream": on_chunk is not None,
             "think": think,
             "keep_alive": self.keep_alive,
-            "options": self._opciones(),
+            "options": self._options(),
         }
         if tools:
-            cuerpo["tools"] = [
-                _herramienta_a_ollama(herramienta) for herramienta in tools
-            ]
+            body["tools"] = [_tool_to_ollama(tool) for tool in tools]
 
-        resultado = (
-            await self.make_request("api/chat", "POST", json=cuerpo)
-            if al_trozo is None
-            else await self._en_vivo(cuerpo, al_trozo)
+        result = (
+            await self.make_request("api/chat", "POST", json=body)
+            if on_chunk is None
+            else await self._live(body, on_chunk)
         )
-        if not resultado.success:
-            return resultado
+        if not result.success:
+            return result
 
         try:
-            return ToolResult.ok(_leer_respuesta(resultado.unwrap()))
+            return ToolResult.ok(_read_response(result.unwrap()))
         except (AttributeError, KeyError, TypeError, ValueError) as error:
             # La respuesta cruda va al log y NO a la salida pública: un fallo
             # que viaja como valor se publica tal cual, así que lo sanea quien
@@ -132,13 +130,11 @@ class OllamaClient(BaseAPI, LLMBackend):
                 modelo=self.model,
                 tipo=type(error).__name__,
                 detalle=str(error),
-                respuesta=str(resultado.data)[:1000],
+                respuesta=str(result.data)[:1000],
             )
-            return ToolResult.fail(
-                f"El modelo `{self.model}` {mensaje_publico(error)}."
-            )
+            return ToolResult.fail(f"El modelo `{self.model}` {public_message(error)}.")
 
-    async def _en_vivo(self, cuerpo: dict, al_trozo: AlTrozo) -> ToolResult:
+    async def _live(self, body: dict, on_chunk: OnChunk) -> ToolResult:
         """`make_request` con `stream: True`: avisa de cada trozo y devuelve lo
         que habría devuelto la respuesta entera, con las mismas frases públicas
         y los mismos registros, y sin reintentos.
@@ -148,37 +144,37 @@ class OllamaClient(BaseAPI, LLMBackend):
         llamadas a herramientas en sus trozos; las medidas y `done_reason`, en
         la última línea, la de `done`.
         """
-        texto: list[str] = []
-        llamadas: list[dict] = []
-        ultima: dict = {}
+        text: list[str] = []
+        calls: list[dict] = []
+        last: dict = {}
         try:
             async with (
                 self._limiter,
                 asyncio.timeout(self.TIMEOUT),
-                httpx.AsyncClient(timeout=self.TIMEOUT) as cliente,
-                cliente.stream(
-                    "POST", f"{self.BASE_URL}api/chat", json=cuerpo
-                ) as respuesta,
+                httpx.AsyncClient(timeout=self.TIMEOUT) as client,
+                client.stream(
+                    "POST", f"{self.BASE_URL}api/chat", json=body
+                ) as response,
             ):
                 self._call_count += 1
-                if respuesta.is_error:
-                    await respuesta.aread()  # el registro de abajo lee el cuerpo
-                    respuesta.raise_for_status()
-                async for linea in respuesta.aiter_lines():
-                    if not linea.strip():
+                if response.is_error:
+                    await response.aread()  # el registro de abajo lee el cuerpo
+                    response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.strip():
                         continue
-                    ultima = json.loads(linea)
-                    mensaje = ultima.get("message") or {}
-                    trozo = mensaje.get("content") or ""
-                    razonamiento = mensaje.get("thinking") or ""
-                    if trozo or razonamiento:
-                        al_trozo(trozo, razonamiento)
-                    texto.append(trozo)
-                    llamadas.extend(mensaje.get("tool_calls") or [])
-                if not ultima.get("done"):
+                    last = json.loads(line)
+                    message = last.get("message") or {}
+                    chunk = message.get("content") or ""
+                    reasoning = message.get("thinking") or ""
+                    if chunk or reasoning:
+                        on_chunk(chunk, reasoning)
+                    text.append(chunk)
+                    calls.extend(message.get("tool_calls") or [])
+                if not last.get("done"):
                     # Una línea de error de Ollama acaba aquí: va al registro,
                     # no a la frase pública (#89).
-                    raise ValueError(f"sin la línea final: {str(ultima)[:1000]}")
+                    raise ValueError(f"sin la línea final: {str(last)[:1000]}")
                 log.info(
                     "api.call",
                     api=type(self).__name__,
@@ -194,7 +190,7 @@ class OllamaClient(BaseAPI, LLMBackend):
                 detalle=str(error),
             )
             return ToolResult.fail(
-                f"La llamada a la API externa {mensaje_publico(error)}."
+                f"La llamada a la API externa {public_message(error)}."
             )
         except httpx.HTTPStatusError as error:
             log.warning(
@@ -205,7 +201,7 @@ class OllamaClient(BaseAPI, LLMBackend):
                 cuerpo=error.response.text[:1000],
             )
             return ToolResult.fail(
-                f"La API externa respondió {describir_respuesta_http(error)}."
+                f"La API externa respondió {describe_http_response(error)}."
             )
         except Exception as error:
             log.warning(
@@ -217,76 +213,74 @@ class OllamaClient(BaseAPI, LLMBackend):
                 traza="".join(traceback.format_exception(error)),
             )
             return ToolResult.fail(
-                f"La llamada a la API externa {mensaje_publico(error)}."
+                f"La llamada a la API externa {public_message(error)}."
             )
 
-        mensaje = ultima.get("message") or {}
+        message = last.get("message") or {}
         return ToolResult.ok(
             {
-                **ultima,
+                **last,
                 "message": {
-                    **mensaje,
-                    "content": "".join(texto),
-                    "tool_calls": llamadas,
+                    **message,
+                    "content": "".join(text),
+                    "tool_calls": calls,
                 },
             }
         )
 
-    def _opciones(self) -> dict:
-        opciones: dict = {"num_ctx": self.num_ctx}
+    def _options(self) -> dict:
+        options: dict = {"num_ctx": self.num_ctx}
         if self.temperature is not None:
-            opciones["temperature"] = self.temperature
+            options["temperature"] = self.temperature
         if self.presence_penalty is not None:
-            opciones["presence_penalty"] = self.presence_penalty
+            options["presence_penalty"] = self.presence_penalty
         if self.num_predict is not None:
-            opciones["num_predict"] = self.num_predict
-        return opciones
+            options["num_predict"] = self.num_predict
+        return options
 
-    async def disponibilidad(self) -> Disponibilidad:
+    async def availability(self) -> Availability:
         try:
-            async with httpx.AsyncClient(timeout=CORTE_DISPONIBILIDAD) as cliente:
-                version = await cliente.get(f"{self.BASE_URL}api/version")
+            async with httpx.AsyncClient(timeout=AVAILABILITY_CUTOFF) as client:
+                version = await client.get(f"{self.BASE_URL}api/version")
                 version.raise_for_status()
-                etiquetas = await cliente.get(f"{self.BASE_URL}api/tags")
-                etiquetas.raise_for_status()
-                nombres = {modelo["name"] for modelo in etiquetas.json()["models"]}
+                labels = await client.get(f"{self.BASE_URL}api/tags")
+                labels.raise_for_status()
+                names = {model["name"] for model in labels.json()["models"]}
         except httpx.ConnectError as error:
-            if _rechazada(error):
-                return Disponibilidad(
+            if _refused(error):
+                return Availability(
                     "unreachable",
                     "El asistente está apagado: el servidor del modelo se arranca "
                     "bajo demanda y ahora no está en marcha.",
                     self.model,
                 )
-            return self._no_disponible(error)
+            return self._unavailable(error)
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
-            return self._no_disponible(error)
+            return self._unavailable(error)
 
-        if _con_etiqueta(self.model) not in {
-            _con_etiqueta(nombre) for nombre in nombres
-        }:
-            return Disponibilidad(
+        if _with_tag(self.model) not in {_with_tag(name) for name in names}:
+            return Availability(
                 "model_missing",
                 f"El servidor del modelo está en marcha, pero no tiene `{self.model}`.",
                 self.model,
             )
-        return Disponibilidad("available", "El asistente está disponible.", self.model)
+        return Availability("available", "El asistente está disponible.", self.model)
 
-    def _no_disponible(self, error: Exception) -> Disponibilidad:
+    def _unavailable(self, error: Exception) -> Availability:
         log.warning(
             "llm.disponibilidad.fallo",
             url=self.BASE_URL,
             tipo=type(error).__name__,
             detalle=str(error),
         )
-        return Disponibilidad(
+        return Availability(
             "unreachable",
-            f"La consulta al servidor del modelo {mensaje_publico(error)}.",
+            f"La consulta al servidor del modelo {public_message(error)}.",
             self.model,
         )
 
 
-def _rechazada(error: BaseException) -> bool:
+def _refused(error: BaseException) -> bool:
     """Si en la cadena de causas hay una conexión rechazada.
 
     Es lo único que significa «nadie escucha»: la máquina contesta, pero no hay
@@ -294,65 +288,65 @@ def _rechazada(error: BaseException) -> bool:
     `ConnectError`, y decir entonces «está apagado» sería mentir: es un fallo
     de configuración. Por eso sólo este caso recibe la frase de la sesión.
     """
-    actual: BaseException | None = error
-    while actual is not None:
-        if isinstance(actual, ConnectionRefusedError):
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, ConnectionRefusedError):
             return True
-        actual = actual.__cause__ or actual.__context__
+        current = current.__cause__ or current.__context__
     return False
 
 
-def _con_etiqueta(nombre: str) -> str:
+def _with_tag(name: str) -> str:
     """`qwen3.5` y `qwen3.5:latest` son el mismo modelo para Ollama."""
-    return nombre if ":" in nombre else f"{nombre}:latest"
+    return name if ":" in name else f"{name}:latest"
 
 
-def _mensaje_a_ollama(mensaje: Mensaje) -> dict:
-    salida: dict = {"role": mensaje["role"], "content": mensaje["content"]}
-    if "tool_calls" in mensaje:
-        salida["tool_calls"] = [
-            {"function": {"name": llamada["name"], "arguments": llamada["arguments"]}}
-            for llamada in mensaje["tool_calls"]
+def _message_to_ollama(message: Message) -> dict:
+    output: dict = {"role": message["role"], "content": message["content"]}
+    if "tool_calls" in message:
+        output["tool_calls"] = [
+            {"function": {"name": call["name"], "arguments": call["arguments"]}}
+            for call in message["tool_calls"]
         ]
-    if "tool_name" in mensaje:
-        salida["tool_name"] = mensaje["tool_name"]
-    return salida
+    if "tool_name" in message:
+        output["tool_name"] = message["tool_name"]
+    return output
 
 
-def _herramienta_a_ollama(herramienta: Herramienta) -> dict:
+def _tool_to_ollama(tool: ToolSpec) -> dict:
     return {
         "type": "function",
         "function": {
-            "name": herramienta["name"],
-            "description": herramienta["description"],
-            "parameters": herramienta["parameters"],
+            "name": tool["name"],
+            "description": tool["description"],
+            "parameters": tool["parameters"],
         },
     }
 
 
-def _leer_respuesta(datos: dict) -> Respuesta:
-    mensaje = datos["message"]
-    llamadas: list[LlamadaHerramienta] = []
-    for llamada in mensaje.get("tool_calls") or []:
-        funcion = llamada["function"]
-        argumentos = funcion.get("arguments") or {}
+def _read_response(data: dict) -> LLMResponse:
+    message = data["message"]
+    calls: list[ToolCall] = []
+    for call in message.get("tool_calls") or []:
+        function = call["function"]
+        arguments = function.get("arguments") or {}
         # Ollama los manda como objeto; otros servidores, como texto JSON.
-        if isinstance(argumentos, str):
-            argumentos = json.loads(argumentos)
-        if not isinstance(argumentos, dict):
-            raise TypeError(f"argumentos de «{funcion['name']}» sin forma de objeto")
-        llamadas.append({"name": funcion["name"], "arguments": argumentos})
+        if isinstance(arguments, str):
+            arguments = json.loads(arguments)
+        if not isinstance(arguments, dict):
+            raise TypeError(f"argumentos de «{function['name']}» sin forma de objeto")
+        calls.append({"name": function["name"], "arguments": arguments})
 
     return {
-        "content": mensaje.get("content") or "",
-        "tool_calls": llamadas,
+        "content": message.get("content") or "",
+        "tool_calls": calls,
         "metrics": {
             # `None` si no viene, y no 0: un cero inventado se leería como «no
             # leyó nada».
-            "prompt_tokens": datos.get("prompt_eval_count"),
-            "output_tokens": datos.get("eval_count"),
-            "load_s": datos.get("load_duration", 0) / 1e9,
-            "total_s": datos.get("total_duration", 0) / 1e9,
+            "prompt_tokens": data.get("prompt_eval_count"),
+            "output_tokens": data.get("eval_count"),
+            "load_s": data.get("load_duration", 0) / 1e9,
+            "total_s": data.get("total_duration", 0) / 1e9,
         },
-        "cortada": datos.get("done_reason") == "length",
+        "truncated": data.get("done_reason") == "length",
     }

@@ -47,8 +47,8 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StringConstraints
 
-from backend.core.idioma import Idioma
-from backend.core.texto import TextoOpcional
+from backend.core.language import Language
+from backend.core.text import OptionalText
 
 # Recorta antes de medir. Con un simple `min_length=1`, un titular de un solo
 # espacio pasa la validación —mide 1 carácter— y llega hasta las señales, que
@@ -184,7 +184,7 @@ class AnalyzeRequest(BaseModel):
     # «None» o «null» escritos como texto son la AUSENCIA de cuerpo, no un
     # cuerpo (#197): el modelo del agente mandó «None», y la incoherencia lo
     # comparó con el titular. Por aquí pasan las dos fachadas.
-    content: TextoOpcional = Field(
+    content: OptionalText = Field(
         default=None,
         description=(
             "Cuerpo o teaser. Opcional: sin él, la señal de incoherencia queda "
@@ -199,7 +199,7 @@ class AnalyzeResponse(BaseModel):
     # El idioma con el que se decidió qué señales se ejecutan (#229): el que usó
     # ESTE análisis, que es lo que se guarda en el historial y lo que lee la
     # pantalla para el atributo `lang` del titular.
-    language: Idioma = Field(
+    language: Language = Field(
         description=(
             "Idioma detectado del titular: 'en', 'es' o 'und' (otro). Si las "
             "señales no analizan ese idioma, ninguna se ejecuta."

@@ -25,7 +25,7 @@ import asyncio
 from collections import Counter
 
 from backend.analysis.domain import SignalStatus
-from backend.evaluation.eval_ta1c import cargar, evaluar
+from backend.evaluation.eval_ta1c import load, evaluate
 
 DEDICADA = "detect_clickbait"
 LINEAL = "detect_clickbait_linear"
@@ -37,8 +37,8 @@ def voto(resultado: dict, senal: str) -> bool | None:
 
 
 def main() -> None:
-    filas = cargar()
-    resultados = asyncio.run(evaluar(filas, como_produccion=True))
+    filas = load()
+    resultados = asyncio.run(evaluate(filas, like_production=True))
     etiquetas = [fila["label"] for fila in filas]
 
     por_veredicto: dict[str, list[tuple[int, dict]]] = {}

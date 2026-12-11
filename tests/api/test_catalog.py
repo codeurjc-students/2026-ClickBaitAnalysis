@@ -21,9 +21,9 @@ import pytest
 from backend.api import catalog
 from backend.api.schemas import ServerStatus
 from backend.config.settings import settings
-from backend.core.idioma import ESPANOL, INGLES
+from backend.core.language import ENGLISH, SPANISH
 from backend.core.mcp import session as mcp_session
-from backend.integrations.nlp.model_cards import fichas_en
+from backend.integrations.nlp.model_cards import cards_in
 
 # El Host debe llevar puerto: la protección anti DNS-rebinding de FastMCP acepta
 # `127.0.0.1:*` y rechazaría con 421 un Host sin él.
@@ -32,7 +32,7 @@ _URL = f"{_BASE}/mcp"
 
 
 @asynccontextmanager
-async def servidor_en_proceso(monkeypatch, mcp):
+async def in_process_server(monkeypatch, mcp):
     """Hace que el catálogo hable con la app MCP sin salir del proceso."""
     app = mcp.streamable_http_app()
 
@@ -50,38 +50,38 @@ async def servidor_en_proceso(monkeypatch, mcp):
         yield
 
 
-async def _catalogo(monkeypatch, mcp):
+async def _catalog(monkeypatch, mcp):
     """Atajo: levanta el servidor en proceso y devuelve el catálogo."""
-    async with servidor_en_proceso(monkeypatch, mcp):
+    async with in_process_server(monkeypatch, mcp):
         return await catalog.fetch_catalog()
 
 
 async def _tools(monkeypatch, mcp):
-    return {t.name: t for t in (await _catalogo(monkeypatch, mcp)).tools}
+    return {t.name: t for t in (await _catalog(monkeypatch, mcp)).tools}
 
 
 # ----- Descubrimiento -----
 
 
 @pytest.mark.asyncio
-async def test_el_catalogo_se_construye_por_handshake(monkeypatch, servidor_mcp):
-    resultado = await _catalogo(monkeypatch, servidor_mcp)
+async def test_the_catalog_is_built_by_handshake(monkeypatch, mcp_server):
+    result = await _catalog(monkeypatch, mcp_server)
 
-    assert len(resultado.servers) == 1
-    servidor = resultado.servers[0]
-    assert servidor.status == ServerStatus.OK
+    assert len(result.servers) == 1
+    server = result.servers[0]
+    assert server.status == ServerStatus.OK
     # El nombre lo declara el propio servidor en el handshake, no la config.
-    assert servidor.name == "tfg-mcp-server"
+    assert server.name == "tfg-mcp-server"
     # 14, las de `main.py`: hasta #269 la fixture se dejaba `analyze_headline`,
     # y aquí ponía 13.
-    assert servidor.tool_count == len(resultado.tools) == 14
-    assert not resultado.degraded
+    assert server.tool_count == len(result.tools) == 14
+    assert not result.degraded
 
 
 @pytest.mark.asyncio
-async def test_cada_tool_trae_nombre_descripcion_y_esquema(monkeypatch, servidor_mcp):
+async def test_each_tool_has_name_description_and_schema(monkeypatch, mcp_server):
     # El esquema de parámetros viaja crudo, con sus restricciones.
-    tools = await _tools(monkeypatch, servidor_mcp)
+    tools = await _tools(monkeypatch, mcp_server)
 
     lexical = tools["detect_clickbait_lexical"]
     assert lexical.description
@@ -93,8 +93,8 @@ async def test_cada_tool_trae_nombre_descripcion_y_esquema(monkeypatch, servidor
 
 
 @pytest.mark.asyncio
-async def test_las_tools_declaran_categoria_y_procedencia(monkeypatch, servidor_mcp):
-    tools = await _tools(monkeypatch, servidor_mcp)
+async def test_tools_declare_category_and_provenance(monkeypatch, mcp_server):
+    tools = await _tools(monkeypatch, mcp_server)
 
     assert tools["get_nyt_news"].category == "Fuentes de contenido"
     assert tools["get_nyt_news"].integration == "nyt"
@@ -103,19 +103,19 @@ async def test_las_tools_declaran_categoria_y_procedencia(monkeypatch, servidor_
 
 
 @pytest.mark.asyncio
-async def test_la_categoria_no_se_deriva_del_paquete(monkeypatch, servidor_mcp):
+async def test_the_category_is_not_derived_from_the_package(monkeypatch, mcp_server):
     # `describe_models` vive en nlp/ pero es una utilidad: describe modelos, no
     # analiza nada. Es el caso que obliga a declarar la categoría a mano.
-    tools = await _tools(monkeypatch, servidor_mcp)
+    tools = await _tools(monkeypatch, mcp_server)
 
     assert tools["describe_models"].integration == "nlp"
     assert tools["describe_models"].category == "Utilidades"
 
 
 @pytest.mark.asyncio
-async def test_una_tool_del_nucleo_no_tiene_integracion(monkeypatch, servidor_mcp):
+async def test_a_core_tool_has_no_integration(monkeypatch, mcp_server):
     # health_check vive en core/ y no envuelve ninguna fuente externa.
-    tools = await _tools(monkeypatch, servidor_mcp)
+    tools = await _tools(monkeypatch, mcp_server)
 
     assert tools["health_check"].category == "Utilidades"
     assert tools["health_check"].integration is None
@@ -125,106 +125,100 @@ async def test_una_tool_del_nucleo_no_tiene_integracion(monkeypatch, servidor_mc
 
 
 @pytest.mark.asyncio
-async def test_las_senales_traen_su_ficha_de_modelo(monkeypatch, servidor_mcp):
-    tools = await _tools(monkeypatch, servidor_mcp)
+async def test_signals_bring_their_model_card(monkeypatch, mcp_server):
+    tools = await _tools(monkeypatch, mcp_server)
 
-    fichas = fichas_en(INGLES)
+    cards = cards_in(ENGLISH)
 
     # Una sola, la inglesa: el léxico no analiza español (#230).
-    [ficha] = tools["detect_clickbait_lexical"].model_cards
-    assert ficha.language == INGLES
-    assert ficha.type.value == "interpretable"
-    assert ficha.dimension.value == "form"
+    [card] = tools["detect_clickbait_lexical"].model_cards
+    assert card.language == ENGLISH
+    assert card.type.value == "interpretable"
+    assert card.dimension.value == "form"
     # Los límites medidos son lo que evita que el catálogo prometa de más.
-    assert any("0.498" in limite for limite in ficha.limitations)
+    assert any("0.498" in limit for limit in card.limitations)
 
     # El nombre y la tarea viajan desde #128, y se comparan contra la ficha en
     # vez de contra una cadena escrita aquí: así renombrar una señal en
     # `model_cards.py` no puede desalinear el test de lo que se publica.
-    assert ficha.name == fichas["detect_clickbait_lexical"]["name"]
-    assert ficha.task == fichas["detect_clickbait_lexical"]["task"]
+    assert card.name == cards["detect_clickbait_lexical"]["name"]
+    assert card.task == cards["detect_clickbait_lexical"]["task"]
     # Sin ellos la pantalla sólo podía titular «detect_clickbait_lexical», que es
     # justo lo que `ToolModelCard` dice en su docstring que quiere evitar.
-    assert "detect_clickbait_lexical" not in ficha.name
+    assert "detect_clickbait_lexical" not in card.name
 
 
 @pytest.mark.asyncio
-async def test_el_catalogo_no_publica_las_notas_de_operacion(monkeypatch, servidor_mcp):
+async def test_the_catalog_does_not_publish_operation_notes(monkeypatch, mcp_server):
     """#211: las fichas separan lo que una señal no sabe hacer, que es público
     (R3.9), de cómo se instala o se sirve, que es de quien la opera. El
     catálogo es una de las puertas por las que sale una ficha (#116), y la
     pantalla de Sistema lo pinta tal cual."""
-    tools = await _tools(monkeypatch, servidor_mcp)
-    notas = {
-        nota for ficha in fichas_en(INGLES).values() for nota in ficha["operation"]
-    }
-    assert notas  # si no, el test no comprobaría nada
+    tools = await _tools(monkeypatch, mcp_server)
+    notes = {note for card in cards_in(ENGLISH).values() for note in card["operation"]}
+    assert notes  # si no, el test no comprobaría nada
 
-    for nombre, herramienta in tools.items():
-        for ficha in herramienta.model_cards:
-            assert notas.isdisjoint(ficha.limitations), nombre
+    for name, tool in tools.items():
+        for card in tool.model_cards:
+            assert notes.isdisjoint(card.limitations), name
 
 
 @pytest.mark.asyncio
-async def test_un_model_id_nulo_es_informacion_y_viaja(monkeypatch, servidor_mcp):
+async def test_a_null_model_id_is_information_and_travels(monkeypatch, mcp_server):
     """`model_id` es `None` en el léxico y el lineal, y ese None se publica.
 
     Dice que la señal NO es un modelo descargable sino código propio y
     auditable, que bajo R3.9 es más divulgador que esconderlo. El dedicado sí
     trae su identificador de HuggingFace.
     """
-    tools = await _tools(monkeypatch, servidor_mcp)
+    tools = await _tools(monkeypatch, mcp_server)
 
-    [lexico] = tools["detect_clickbait_lexical"].model_cards
+    [lexical] = tools["detect_clickbait_lexical"].model_cards
     # Una ficha por idioma: la dedicada tiene modelo en español desde #242.
-    dedicado = {
-        ficha.language: ficha for ficha in tools["detect_clickbait"].model_cards
-    }
+    dedicated = {card.language: card for card in tools["detect_clickbait"].model_cards}
 
-    assert lexico.model_id is None
+    assert lexical.model_id is None
     assert (
-        dedicado[INGLES].model_id == fichas_en(INGLES)["detect_clickbait"]["model_id"]
+        dedicated[ENGLISH].model_id == cards_in(ENGLISH)["detect_clickbait"]["model_id"]
     )
     assert (
-        dedicado[ESPANOL].model_id == fichas_en(ESPANOL)["detect_clickbait"]["model_id"]
+        dedicated[SPANISH].model_id == cards_in(SPANISH)["detect_clickbait"]["model_id"]
     )
 
 
 @pytest.mark.asyncio
-async def test_el_catalogo_publica_la_revision_de_la_ficha(monkeypatch, servidor_mcp):
+async def test_the_catalog_publishes_the_card_revision(monkeypatch, mcp_server):
     """#234: el commit de los pesos sale también por el catálogo REST, que
     construye su ficha campo a campo: si `catalog.py` no lo copiara, llegaría
     `null` sin que nada fallara, y la pantalla de Sistema no lo enseñaría."""
-    tools = await _tools(monkeypatch, servidor_mcp)
+    tools = await _tools(monkeypatch, mcp_server)
 
-    publicadas = [
-        (nombre, ficha)
-        for nombre, herramienta in tools.items()
-        for ficha in herramienta.model_cards
+    published = [
+        (name, card) for name, tool in tools.items() for card in tool.model_cards
     ]
     # Si ninguna trae revisión, el test no comprobaría nada.
-    assert any(ficha.revision for _, ficha in publicadas)
-    for nombre, ficha in publicadas:
-        declarada = fichas_en(ficha.language)[nombre]
-        assert ficha.revision == declarada["revision"], (nombre, ficha.language)
+    assert any(card.revision for _, card in published)
+    for name, card in published:
+        declared = cards_in(card.language)[name]
+        assert card.revision == declared["revision"], (name, card.language)
 
 
 @pytest.mark.asyncio
-async def test_solo_las_senales_traen_ficha(monkeypatch, servidor_mcp):
-    tools = await _tools(monkeypatch, servidor_mcp)
+async def test_only_signals_bring_a_card(monkeypatch, mcp_server):
+    tools = await _tools(monkeypatch, mcp_server)
 
-    con_ficha = {n for n, t in tools.items() if t.model_cards}
-    senales = {n for n, t in tools.items() if t.category == "Señales de análisis"}
+    with_card = {n for n, t in tools.items() if t.model_cards}
+    signals = {n for n, t in tools.items() if t.category == "Señales de análisis"}
 
     # La categoría predice si hay ficha: no es casualidad, es el criterio.
-    assert con_ficha == senales
+    assert with_card == signals
 
 
 # ----- Degradación  -----
 
 
 @pytest.mark.asyncio
-async def test_sin_servidores_configurados_no_es_degradacion(monkeypatch):
+async def test_no_configured_servers_is_not_degradation(monkeypatch):
     """Cero servidores da catálogo vacío pero NO degradado, y es lo correcto.
 
     `gather()` sin corrutinas devuelve `[]`, el bucle no se ejecuta y `any([])`
@@ -240,35 +234,33 @@ async def test_sin_servidores_configurados_no_es_degradacion(monkeypatch):
     """
     monkeypatch.setattr(settings, "mcp_servers", [])
 
-    resultado = await catalog.fetch_catalog()
+    result = await catalog.fetch_catalog()
 
-    assert resultado.servers == []
-    assert resultado.tools == []
-    assert not resultado.degraded
+    assert result.servers == []
+    assert result.tools == []
+    assert not result.degraded
 
 
 @pytest.mark.asyncio
-async def test_un_servidor_caido_no_rompe_la_respuesta(monkeypatch, servidor_mcp):
+async def test_a_down_server_does_not_break_the_response(monkeypatch, mcp_server):
     monkeypatch.setattr(settings, "mcp_servers", ["http://127.0.0.1:1/mcp"])
     monkeypatch.setattr(settings, "mcp_timeout", 1.0)
 
-    resultado = await catalog.fetch_catalog()
+    result = await catalog.fetch_catalog()
 
-    assert resultado.degraded
-    servidor = resultado.servers[0]
-    assert servidor.status == ServerStatus.UNREACHABLE
+    assert result.degraded
+    server = result.servers[0]
+    assert server.status == ServerStatus.UNREACHABLE
     # El motivo, y legible: hasta #164 era el texto del grupo que envuelve el
     # error —«unhandled errors in a TaskGroup»—, que no decía nada.
-    assert servidor.detail == "ConnectError"
-    assert servidor.tool_count == 0
+    assert server.detail == "ConnectError"
+    assert server.tool_count == 0
     # Lo importante: hay respuesta, no una excepción.
-    assert resultado.tools == []
+    assert result.tools == []
 
 
 @pytest.mark.asyncio
-async def test_la_ficha_del_catalogo_es_la_del_modelo_QUE_SE_EJECUTA(
-    monkeypatch, servidor_mcp
-):
+async def test_the_catalog_card_is_that_of_the_model_THAT_RUNS(monkeypatch, mcp_server):
     """Si se configura otro modelo, esta pantalla tiene que decir ése (#119).
 
     Es la divergencia que cerró #116, y se puede reabrir por esta puerta: el
@@ -281,21 +273,21 @@ async def test_la_ficha_del_catalogo_es_la_del_modelo_QUE_SE_EJECUTA(
     """
     monkeypatch.setattr(settings, "nlp_models", {"detect_clickbait": "otra/cosa"})
 
-    tools = await _tools(monkeypatch, servidor_mcp)
+    tools = await _tools(monkeypatch, mcp_server)
     # `nlp_models` es la configuración del inglés: la ficha española no cambia.
-    dedicado = {
-        ficha.language: ficha for ficha in tools["detect_clickbait"].model_cards
-    }[INGLES]
+    dedicated = {card.language: card for card in tools["detect_clickbait"].model_cards}[
+        ENGLISH
+    ]
 
-    assert dedicado.model_id == "otra/cosa"
-    assert len(dedicado.limitations) == 1
-    assert "SIN EVALUAR" in dedicado.limitations[0]
+    assert dedicated.model_id == "otra/cosa"
+    assert len(dedicated.limitations) == 1
+    assert "SIN EVALUAR" in dedicated.limitations[0]
     # Lo que describe a la señal y no al modelo se conserva: el hueco no cambia.
-    assert dedicado.dimension == fichas_en(INGLES)["detect_clickbait"]["dimension"]
+    assert dedicated.dimension == cards_in(ENGLISH)["detect_clickbait"]["dimension"]
 
 
 @pytest.mark.asyncio
-async def test_una_senal_trae_una_ficha_por_idioma(monkeypatch, servidor_mcp):
+async def test_a_signal_brings_one_card_per_language(monkeypatch, mcp_server):
     """#230: con un modelo en español puesto por configuración, la señal lo
     analiza, y Sistema enseña sus dos fichas: la inglesa, como siempre, y la
     española, «sin evaluar». Por la misma regla que la puerta y que
@@ -304,11 +296,11 @@ async def test_una_senal_trae_una_ficha_por_idioma(monkeypatch, servidor_mcp):
         settings, "nlp_models_es", {"detect_clickbait": "prueba/multilingue"}
     )
 
-    tools = await _tools(monkeypatch, servidor_mcp)
-    inglesa, espanola = tools["detect_clickbait"].model_cards
+    tools = await _tools(monkeypatch, mcp_server)
+    english, spanish = tools["detect_clickbait"].model_cards
 
-    assert (inglesa.language, espanola.language) == (INGLES, "es")
-    assert inglesa.model_id == fichas_en(INGLES)["detect_clickbait"]["model_id"]
-    assert espanola.model_id == "prueba/multilingue"
-    assert "SIN EVALUAR" in espanola.limitations[0]
+    assert (english.language, spanish.language) == (ENGLISH, "es")
+    assert english.model_id == cards_in(ENGLISH)["detect_clickbait"]["model_id"]
+    assert spanish.model_id == "prueba/multilingue"
+    assert "SIN EVALUAR" in spanish.limitations[0]
     assert len(tools["detect_clickbait_lexical"].model_cards) == 1

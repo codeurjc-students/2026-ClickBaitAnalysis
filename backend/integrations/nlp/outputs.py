@@ -30,18 +30,18 @@ lo que digan tiene que ser cierto en las dos rutas.
 
 from typing import TypedDict
 
-from backend.core.idioma import Idioma
+from backend.core.language import Language
 
 
-class Etiqueta(TypedDict):
+class Label(TypedDict):
     """Salida de un clasificador: la etiqueta ganadora y su confianza."""
 
     label: str
     score: float
-    language: Idioma
+    language: Language
 
 
-class Pista(TypedDict):
+class Cue(TypedDict):
     """Una marca léxica encontrada en el titular, y dónde aparece."""
 
     category: str
@@ -49,7 +49,7 @@ class Pista(TypedDict):
     span: list[int]  # [inicio, fin] sobre el titular original
 
 
-class SalidaLexica(TypedDict):
+class LexicalOutput(TypedDict):
     """Salida del detector por reglas. La evidencia ES la explicación (R3.8).
 
     Lleva el ``threshold`` —cuántas pistas hacen falta— desde #93, cuando pasó a
@@ -60,12 +60,12 @@ class SalidaLexica(TypedDict):
     score: int
     is_clickbait: bool
     threshold: float
-    matches: list[Pista]
+    matches: list[Cue]
     headline: str
-    language: Idioma
+    language: Language
 
 
-class SalidaLineal(TypedDict):
+class LinearOutput(TypedDict):
     """Salida del modelo lineal interpretable.
 
     ``top_cues`` empareja cada cue con su contribución al veredicto (peso ×
@@ -80,10 +80,10 @@ class SalidaLineal(TypedDict):
     threshold: float
     top_cues: list[tuple[str, float]]
     headline: str
-    language: Idioma
+    language: Language
 
 
-class SalidaIncoherencia(TypedDict):
+class IncoherenceOutput(TypedDict):
     """Salida del contraste titular↔cuerpo.
 
     Devuelve los textos comparados además de la similitud: sin ellos, el
@@ -100,10 +100,10 @@ class SalidaIncoherencia(TypedDict):
     threshold: float
     headline: str
     content: str
-    language: Idioma
+    language: Language
 
 
-class FichaModelo(TypedDict):
+class ModelCard(TypedDict):
     """Una entrada de la divulgación de modelos.
 
     Tres campos parecen lo mismo y no lo son, así que conviene fijarlos aquí:
@@ -126,7 +126,7 @@ class FichaModelo(TypedDict):
     signal: str
     # El idioma de los titulares que analiza ESTE modelo (#230). La dimensión
     # y el tipo describen el hueco y no cambian con él; el modelo, sí.
-    language: Idioma
+    language: Language
     model_id: str | None
     revision: str | None
     name: str

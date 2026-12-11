@@ -11,8 +11,8 @@ Cualquier otra excepción es un fallo que nadie redactó —un `KeyError` de una
 respuesta con otra forma, el error de validación de Pydantic de un titular en
 blanco— y FastMCP la publicaría entera como «Error executing tool …: <texto>»:
 por `/tools/{name}/execute` y hacia el modelo del agente, contra la regla de
-`core/errores.py` (#163). Sale como `ToolError` con la frase de
-`mensaje_publico`, y el texto se queda en la traza del registro.
+`core/errors.py` (#163). Sale como `ToolError` con la frase de
+`public_message`, y el texto se queda en la traza del registro.
 """
 
 import functools
@@ -22,7 +22,7 @@ import traceback
 import structlog
 from mcp.server.fastmcp.exceptions import ToolError
 
-from backend.core.errores import mensaje_publico
+from backend.core.errors import public_message
 
 log = structlog.get_logger()
 
@@ -79,6 +79,6 @@ def log_tool_invocation(func):
             # Lo que no es un `ToolError` sale con una frase pública (#292): su
             # texto ya está en el `exception` de arriba, y el `from` conserva la
             # causa para quien depure.
-            raise ToolError(f"La herramienta {mensaje_publico(error)}.") from error
+            raise ToolError(f"La herramienta {public_message(error)}.") from error
 
     return wrapper

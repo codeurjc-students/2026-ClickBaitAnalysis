@@ -209,14 +209,14 @@ if _ARGUMENTOS[1:2] == ["produccion"]:
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
     os.environ["HF_HUB_OFFLINE"] = "1"
 
-from backend.agent import agente, prompts  # noqa: E402
-from backend.agent.agente import (  # noqa: E402
-    AVISO_HISTORIAL,
-    PEDIR_RESPUESTA,
-    Configuracion,
-    responder,
+from backend.agent import agent, prompts  # noqa: E402
+from backend.agent.agent import (  # noqa: E402
+    HISTORY_NOTICE,
+    ASK_FOR_ANSWER,
+    AgentConfig,
+    respond,
 )
-from backend.analysis.orchestrator import precalentar  # noqa: E402
+from backend.analysis.orchestrator import preheat  # noqa: E402
 from backend.api import chat  # noqa: E402
 from backend.config.settings import Settings, settings  # noqa: E402
 from backend.core.mcp import session as mcp_session  # noqa: E402
@@ -401,7 +401,7 @@ def _config(
     aviso_historial: str | None = None,
     pedir_respuesta_si_vacia: str | None = None,
     num_predict: int | None = None,
-) -> Configuracion:
+) -> AgentConfig:
     """La configuración del agente de producción, con el modelo, el prompt y el
     `think` de la fuente.
 
@@ -415,19 +415,19 @@ def _config(
     extra: dict = {"muestreo": muestreo} if muestreo else {}
     if num_predict is not None:
         extra["num_predict"] = num_predict
-    return Configuracion(
+    return AgentConfig(
         backend=clase(
             URL, fuente.modelo, num_ctx=num_ctx, keep_alive=KEEP_ALIVE, timeout=LLM_TIMEOUT, **extra
         ),
         servers=[_SERVIDOR_URL],
-        prompt=prompts.cargar(fuente.prompt),
+        prompt=prompts.load(fuente.prompt),
         discovery_timeout=10.0,
         # Las señales locales cargan su modelo la primera vez que se usan.
         execute_timeout=120.0,
         think=fuente.think,
-        decimales_para_el_modelo=decimales,
-        aviso_historial=aviso_historial,
-        pedir_respuesta_si_vacia=pedir_respuesta_si_vacia,
+        decimals_for_the_model=decimales,
+        history_notice=aviso_historial,
+        ask_for_answer_if_empty=pedir_respuesta_si_vacia,
     )
 
 
@@ -473,8 +473,8 @@ def _condicion(nombre: str) -> Condicion:
     """`A`–`D`, o `E:<prompt>`: el perfil preciso sobre el prompt ganador."""
     if nombre.startswith("E:"):
         prompt = nombre.removeprefix("E:")
-        if prompt not in prompts.disponibles():
-            sys.exit(f"No hay ningún prompt «{prompt}». Hay: {prompts.disponibles()}")
+        if prompt not in prompts.available():
+            sys.exit(f"No hay ningún prompt «{prompt}». Hay: {prompts.available()}")
         return Condicion(f"E-{prompt[:2]}-preciso", prompt, decimales=3, muestreo=PERFIL_PRECISO)
     if nombre not in CONDICIONES:
         sys.exit(f"Condición desconocida: {nombre}. Hay: {list(CONDICIONES)} y E:<prompt>")
@@ -623,7 +623,7 @@ async def _condiciones_del_corpus(fuentes: list[Fuente]) -> dict:
         "keep_alive": KEEP_ALIVE,
         "nlp_backend": settings.nlp_backend,
         "prompts": {
-            nombre: _huella(prompts.cargar(nombre))
+            nombre: _huella(prompts.load(nombre))
             for nombre in sorted({fuente.prompt for fuente in fuentes})
         },
         "fuentes": [asdict(fuente) for fuente in fuentes],
@@ -655,7 +655,7 @@ def _resumir(fuente: Fuente, conversaciones: list[dict]) -> None:
 
 
 async def corpus(registro: dict, fuentes: list[Fuente], ruta: Path) -> None:
-    catalogo = await agente._descubrir(_config(fuentes[0]))
+    catalogo = await agent._discover(_config(fuentes[0]))
     registro["condiciones"]["herramientas"] = sorted(catalogo)
     print(f"  {len(catalogo)} herramientas: {', '.join(sorted(catalogo))}")
 
@@ -672,7 +672,7 @@ async def corpus(registro: dict, fuentes: list[Fuente], ruta: Path) -> None:
             f" · {len(elegidas)} consultas"
         )
         for clave, categoria, consulta, historial, _ in elegidas:
-            resultado = await responder(consulta, historial, _config(fuente))
+            resultado = await respond(consulta, historial, _config(fuente))
             conversacion = _conversacion(fuente, clave, categoria, consulta, historial, resultado)
             registro["conversaciones"].append(conversacion)
             _guardar(registro, ruta)
@@ -934,7 +934,7 @@ async def _registro_de(condicion: Condicion, produccion: dict | None = None, ses
     """
     condiciones = await _condiciones({condicion.modelo}) | {
         "condicion": asdict(condicion),
-        "prompt_huella": _huella(prompts.cargar(condicion.prompt)),
+        "prompt_huella": _huella(prompts.load(condicion.prompt)),
         "num_ctx": settings.llm_num_ctx if condicion.produccion else NUM_CTX,
         "keep_alive": settings.llm_keep_alive if condicion.produccion else KEEP_ALIVE,
         "nlp_backend": settings.nlp_backend,
@@ -996,7 +996,7 @@ async def comparar(condiciones: list[Condicion], produccion: dict | None = None,
                     if condicion.produccion
                     else _config(fuente, condicion.decimales, condicion.muestreo)
                 )
-                resultado = await responder(consulta, historial, config)
+                resultado = await respond(consulta, historial, config)
                 conversacion = _conversacion(fuente, clave_repetida, categoria, consulta, historial, resultado)
                 de_mas = _de_mas(resultado["steps"], esperadas)
                 conversacion |= {
@@ -1379,7 +1379,7 @@ VARIANTE_DE_PRODUCCION = ("preciso-con",)
 # El aviso que pide rehacer (#208, regla del 4 oct): el de producción y una frase
 # más, para los seguimientos que no llaman a nada («¿por qué?»).
 AVISO_REHACER = (
-    AVISO_HISTORIAL
+    HISTORY_NOTICE
     + " Si la pregunta se refiere a un titular o una noticia de un turno anterior,"
     " vuelve a llamar a las herramientas con él."
 )
@@ -1389,7 +1389,7 @@ def _aviso_de(variante: Variante) -> str | None:
     """El aviso del historial que manda una variante, o `None` si no lo manda."""
     if not variante.aviso:
         return None
-    return AVISO_REHACER if variante.aviso_rehacer else AVISO_HISTORIAL
+    return AVISO_REHACER if variante.aviso_rehacer else HISTORY_NOTICE
 
 
 # Un caso de `ventana`: una consulta con una variante.
@@ -1469,7 +1469,7 @@ async def ventana(ventanas: tuple[int, ...], veces: int, casos: tuple[Caso, ...]
         "condiciones": await _condiciones({fuente.modelo})
         | {
             "prompt": fuente.prompt,
-            "prompt_huella": _huella(prompts.cargar(fuente.prompt)),
+            "prompt_huella": _huella(prompts.load(fuente.prompt)),
             "decimales": 3,
             "variantes": {
                 nombre: {
@@ -1477,7 +1477,7 @@ async def ventana(ventanas: tuple[int, ...], veces: int, casos: tuple[Caso, ...]
                     "historial": VARIANTES[nombre].historial,
                     "aviso_historial": _aviso_de(VARIANTES[nombre]),
                     "herramientas_en_el_historial": VARIANTES[nombre].herramientas,
-                    "pedir_respuesta": PEDIR_RESPUESTA if VARIANTES[nombre].pedir_respuesta else None,
+                    "pedir_respuesta": ASK_FOR_ANSWER if VARIANTES[nombre].pedir_respuesta else None,
                     "num_predict": VARIANTES[nombre].num_predict,
                 }
                 for nombre in variantes
@@ -1540,10 +1540,10 @@ async def _medir_ventana(
         num_ctx,
         clase=OllamaQueGuardaElRazonamiento,
         aviso_historial=_aviso_de(elegida),
-        pedir_respuesta_si_vacia=PEDIR_RESPUESTA if elegida.pedir_respuesta else None,
+        pedir_respuesta_si_vacia=ASK_FOR_ANSWER if elegida.pedir_respuesta else None,
         num_predict=elegida.num_predict,
     )
-    resultado = await responder(consulta, historial, config)
+    resultado = await respond(consulta, historial, config)
     crudo = config.backend.crudo if isinstance(config.backend, OllamaQueGuardaElRazonamiento) else []
     cargado = await _pedir(cliente, "GET", "api/ps") or {}
     memoria = next((entrada for entrada in cargado.get("models", []) if entrada.get("name") == fuente.modelo), {})
@@ -1727,7 +1727,7 @@ def _mensajes_hasta(registro: dict, medida: dict, vuelta: int) -> list[dict]:
     `prompt_tokens` de la vuelta repetida tienen que ser los guardados.
     """
     condiciones = registro["condiciones"]
-    prompt = prompts.cargar(condiciones["prompt"])
+    prompt = prompts.load(condiciones["prompt"])
     if _huella(prompt) != condiciones["prompt_huella"]:
         raise ValueError(f"el prompt {condiciones['prompt']} ha cambiado desde la medida")
     # Las medidas anteriores a cada arreglo no lo anotaban, porque no existía: lo
@@ -1738,7 +1738,7 @@ def _mensajes_hasta(registro: dict, medida: dict, vuelta: int) -> list[dict]:
     consulta = next(texto for clave, _, texto, *_ in _consultas() if clave == medida["consulta"])
 
     mensajes: list[dict] = [{"role": "system", "content": prompt}]
-    mensajes += [mensaje for turno in historial for mensaje in agente._turno_anterior(turno)]
+    mensajes += [mensaje for turno in historial for mensaje in agent._previous_turn(turno)]
     if historial and descrita.get("aviso_historial"):
         mensajes.append({"role": "system", "content": descrita["aviso_historial"]})
     mensajes.append({"role": "user", "content": consulta})
@@ -1753,7 +1753,7 @@ def _mensajes_hasta(registro: dict, medida: dict, vuelta: int) -> list[dict]:
             }
         )
         for paso in llamadas:
-            contenido = agente._para_el_modelo(paso, None, condiciones["decimales"])
+            contenido = agent._for_the_model(paso, None, condiciones["decimales"])
             mensajes.append({"role": "tool", "tool_name": paso["name"], "content": contenido})
     return mensajes
 
@@ -1791,7 +1791,7 @@ def _lo_que_salio(respuesta: dict) -> str:
     """Cómo acabó UNA vuelta repetida: con texto, vacía, cortada o pidiendo herramientas."""
     if respuesta["tool_calls"]:
         return "pide_herramientas"
-    if respuesta["cortada"]:
+    if respuesta["truncated"]:
         return "cortada"
     return "respondida" if respuesta["content"].strip() else "vacia"
 
@@ -1817,7 +1817,7 @@ async def repeticion(veces: int, clases: set[str]) -> None:
     casos = [caso for caso in _casos_que_fallaron() if caso[3] in clases]
     fuente = Fuente("repeticion", "qwen3.5:27b", "05-llano", think=True)
     configuracion = _config(fuente, 3, PERFIL_PRECISO, NUM_CTX_PRODUCCION)
-    catalogo = await agente._descubrir(configuracion)
+    catalogo = await agent._discover(configuracion)
     herramientas = [herramienta for herramienta, _ in catalogo.values()]
     ruta = CARPETA / f"repeticion-{datetime.now(UTC).strftime('%Y%m%d-%H%M')}.json"
     registro: dict = {
@@ -1826,7 +1826,7 @@ async def repeticion(veces: int, clases: set[str]) -> None:
             "num_ctx": NUM_CTX_PRODUCCION,
             "tope_de_salida": TOPE_DE_SALIDA,
             "desbocada_tokens": DESBOCADA_TOKENS,
-            "pedir_respuesta": PEDIR_RESPUESTA,
+            "pedir_respuesta": ASK_FOR_ANSWER,
             "veces": veces,
             "casos": [
                 f"{nombre} · {medida['consulta']}:{medida['variante']} #{medida['vez']} · {clase} en la vuelta {vuelta}"
@@ -1857,7 +1857,7 @@ async def repeticion(veces: int, clases: set[str]) -> None:
                 )
                 mensajes += [
                     {"role": "assistant", "content": vacia["content"]},
-                    {"role": "system", "content": PEDIR_RESPUESTA},
+                    {"role": "system", "content": ASK_FOR_ANSWER},
                 ]
             intentos = []
             for _ in range(2):
@@ -1884,7 +1884,7 @@ async def repeticion(veces: int, clases: set[str]) -> None:
                     break
                 mensajes += [
                     {"role": "assistant", "content": respuesta["content"]},
-                    {"role": "system", "content": PEDIR_RESPUESTA},
+                    {"role": "system", "content": ASK_FOR_ANSWER},
                 ]
             registro["repeticiones"].append(
                 {
@@ -1947,7 +1947,7 @@ HISTORIAL_SEGUIMIENTO = [
     },
 ]
 CONSULTA_SEGUIMIENTO = "por qué?"
-AVISOS_SEGUIMIENTO = {"aviso-actual": AVISO_HISTORIAL, "aviso-rehacer": AVISO_REHACER}
+AVISOS_SEGUIMIENTO = {"aviso-actual": HISTORY_NOTICE, "aviso-rehacer": AVISO_REHACER}
 
 
 async def seguimiento(veces: int) -> None:
@@ -1965,7 +1965,7 @@ async def seguimiento(veces: int) -> None:
         "condiciones": await _condiciones({fuente.modelo})
         | {
             "prompt": fuente.prompt,
-            "prompt_huella": _huella(prompts.cargar(fuente.prompt)),
+            "prompt_huella": _huella(prompts.load(fuente.prompt)),
             "decimales": 3,
             "num_ctx": NUM_CTX_PRODUCCION,
             "muestreo": PERFIL_PRECISO,
@@ -1986,7 +1986,7 @@ async def seguimiento(veces: int) -> None:
                 clase=OllamaQueGuardaElRazonamiento,
                 aviso_historial=aviso,
             )
-            resultado = await responder(CONSULTA_SEGUIMIENTO, HISTORIAL_SEGUIMIENTO, config)
+            resultado = await respond(CONSULTA_SEGUIMIENTO, HISTORIAL_SEGUIMIENTO, config)
             assert isinstance(config.backend, OllamaQueGuardaElRazonamiento)
             medida = {
                 "num_ctx": NUM_CTX_PRODUCCION,
@@ -2053,7 +2053,7 @@ def _ajustes_de_produccion() -> dict:
         sys.exit(f"ABORTADO: ajustes que producción no pone: {distintos}. Se quitan del entorno.")
     if torch.cuda.is_available():
         sys.exit("ABORTADO: torch ve una GPU, y las señales de producción van en CPU.")
-    config = chat.configuracion()
+    config = chat.configuration()
     if config is None:
         sys.exit("ABORTADO: sin `LLM_BACKEND` no hay agente.")
     return {
@@ -2068,13 +2068,13 @@ def _ajustes_de_produccion() -> dict:
     }
 
 
-def _config_de_produccion(prompt: str) -> Configuracion:
+def _config_de_produccion(prompt: str) -> AgentConfig:
     """La que monta `api/chat.py` para cada conversación, con el prompt de la
     condición: es lo único que cambia. Sin réplica de ningún ajuste."""
-    config = chat.configuracion()
+    config = chat.configuration()
     if config is None:
         sys.exit("ABORTADO: sin `LLM_BACKEND` no hay agente.")
-    return replace(config, prompt=prompts.cargar(prompt))
+    return replace(config, prompt=prompts.load(prompt))
 
 
 def _condicion_de_produccion(prompt: str) -> Condicion:
@@ -2083,7 +2083,7 @@ def _condicion_de_produccion(prompt: str) -> Condicion:
     return Condicion(
         f"P-{prompt[:2]}-produccion",
         prompt,
-        decimales=config.decimales_para_el_modelo,
+        decimales=config.decimals_for_the_model,
         muestreo={"temperature": settings.llm_temperature, "presence_penalty": settings.llm_presence_penalty},
         modelo=settings.llm_model,
         produccion=True,
@@ -2116,7 +2116,7 @@ async def _en_seco(elegidos: list[str]) -> None:
     clave, _, consulta, historial, _ = next(fila for fila in _consultas() if fila[0] == "bucle-segundo-turno")
     herramientas = await SERVIDOR.list_tools()
     defecto = {nombre: campo.default for nombre, campo in Settings.model_fields.items()}
-    think = next(campo.default for campo in fields(Configuracion) if campo.name == "think")
+    think = next(campo.default for campo in fields(AgentConfig) if campo.name == "think")
     esperado = {
         "model": defecto["llm_model"],
         "think": think,
@@ -2135,7 +2135,7 @@ async def _en_seco(elegidos: list[str]) -> None:
         captura = _Captura()
         # Sólo en seco: sustituye la salida a la red del cliente de producción.
         config.backend.make_request = captura
-        resultado = await responder(consulta, historial, config)
+        resultado = await respond(consulta, historial, config)
         cuerpos = captura.cuerpos
         sistema = [
             [mensaje["content"] for mensaje in cuerpo["messages"] if mensaje["role"] == "system"] for cuerpo in cuerpos
@@ -2147,11 +2147,11 @@ async def _en_seco(elegidos: list[str]) -> None:
                 for campo, valor in esperado.items()
             },
             f"las {len(herramientas)} herramientas": all(len(cuerpo.get("tools", [])) == len(herramientas) for cuerpo in cuerpos),
-            f"el prompt `{prompt}`": all(prompts.cargar(prompt) in mensajes for mensajes in sistema),
-            "el aviso del historial": AVISO_HISTORIAL in sistema[0],
-            "pide la respuesta": len(sistema) == 2 and PEDIR_RESPUESTA in sistema[1],
+            f"el prompt `{prompt}`": all(prompts.load(prompt) in mensajes for mensajes in sistema),
+            "el aviso del historial": HISTORY_NOTICE in sistema[0],
+            "pide la respuesta": len(sistema) == 2 and ASK_FOR_ANSWER in sistema[1],
         }
-        print(f"  {prompt} (huella {_huella(prompts.cargar(prompt))}):")
+        print(f"  {prompt} (huella {_huella(prompts.load(prompt))}):")
         for nombre, cumple in comprobaciones.items():
             print(f"    {'ok   ' if cumple else 'FALLA'} {nombre}")
         fallos += [f"{prompt}: {nombre}" for nombre, cumple in comprobaciones.items() if not cumple]
@@ -2174,7 +2174,7 @@ async def produccion(elegidos: list[str], en_seco: bool) -> None:
     # Como el `mcp` de `compose.yaml` (`PREHEAT_MODELS`, PR #295): sin esto la
     # primera conversación cargaría los modelos dentro de una llamada, con el
     # corte de producción, 60 s.
-    tiempos = await precalentar()
+    tiempos = await preheat()
     print(f"  precalentado: {', '.join(f'{senal} {segundos:.1f} s' for senal, segundos in tiempos.items())}")
     await comparar(
         [_condicion_de_produccion(prompt) for prompt in elegidos],
@@ -2285,8 +2285,8 @@ if __name__ == "__main__":
             sys.exit("Uso: fidelidad.py seguimiento [veces]")
     elif parte == "produccion":
         elegidos = [argumento for argumento in argumentos if argumento != "--en-seco"]
-        if not elegidos or set(elegidos) - set(prompts.disponibles()):
-            sys.exit(f"Uso: fidelidad.py produccion [--en-seco] <prompt ...>. Hay: {prompts.disponibles()}")
+        if not elegidos or set(elegidos) - set(prompts.available()):
+            sys.exit(f"Uso: fidelidad.py produccion [--en-seco] <prompt ...>. Hay: {prompts.available()}")
     elif parte not in ("resumen", "calibrar", "recuento", "fallos"):
         sys.exit(
             "Uso: fidelidad.py corpus | jueces <modelo> [fichero] | comparar <condición ...>"

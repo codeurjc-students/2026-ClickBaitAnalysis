@@ -1,6 +1,6 @@
 """Tests del descubrimiento automático de integraciones.
 
-El test central es `test_un_paquete_nuevo_aparece_sin_tocar_main`: crea una
+El test central es `test_a_new_package_appears_without_touching_main`: crea una
 integración de mentira en un directorio temporal y comprueba que aparece sola.
 
 El truco para no ensuciar el repositorio es extender `__path__` del paquete
@@ -19,9 +19,9 @@ from structlog.testing import capture_logs
 from backend import integrations
 from backend.integrations import discovery
 
-INTEGRACIONES_REALES = ("gnews", "guardian", "newsdata", "nlp", "nyt", "weather")
+REAL_INTEGRATIONS = ("gnews", "guardian", "newsdata", "nlp", "nyt", "weather")
 # Integraciones que el sistema consume por dentro y que no publican herramientas.
-INTEGRACIONES_SIN_HERRAMIENTAS = ("llm",)
+INTEGRATIONS_WITHOUT_TOOLS = ("llm",)
 
 _TOOL_OK = """
 def register(mcp):
@@ -31,71 +31,71 @@ def register(mcp):
         return texto
 """
 
-_TOOL_QUE_REVIENTA = """
+_TOOL_THAT_BLOWS_UP = """
 def register(mcp):
     raise RuntimeError("esta integración está rota")
 """
 
-_SIN_REGISTER = """
+_WITHOUT_REGISTER = """
 CONSTANTE = 1
 """
 
 
 @pytest.fixture
-def integracion_falsa(tmp_path, monkeypatch):
+def fake_integration(tmp_path, monkeypatch):
     """Crea un paquete de integración temporal y lo hace descubrible."""
-    creados: list[str] = []
+    created: list[str] = []
 
-    def crear(nombre: str, cuerpo: str | None = _TOOL_OK):
-        paquete = tmp_path / nombre
-        paquete.mkdir()
-        (paquete / "__init__.py").write_text("", encoding="utf-8")
+    def create(name: str, body: str | None = _TOOL_OK):
+        package = tmp_path / name
+        package.mkdir()
+        (package / "__init__.py").write_text("", encoding="utf-8")
         # `None`: un paquete sin módulo `tool`.
-        if cuerpo is not None:
-            (paquete / "tool.py").write_text(cuerpo, encoding="utf-8")
-        creados.append(nombre)
+        if body is not None:
+            (package / "tool.py").write_text(body, encoding="utf-8")
+        created.append(name)
         # `__path__` es la lista donde Python busca submódulos del paquete:
         # ampliarla hace que `backend.integrations.<nombre>` sea importable.
         monkeypatch.setattr(
             integrations, "__path__", [*integrations.__path__, str(tmp_path)]
         )
-        return nombre
+        return name
 
-    yield crear
+    yield create
 
     # Los módulos importados quedan cacheados en sys.modules y contaminarían
     # otros tests, así que se retiran.
-    for nombre in creados:
-        for clave in list(sys.modules):
-            if clave.startswith(f"backend.integrations.{nombre}"):
-                del sys.modules[clave]
+    for name in created:
+        for key in list(sys.modules):
+            if key.startswith(f"backend.integrations.{name}"):
+                del sys.modules[key]
 
 
-def test_descubre_las_integraciones_reales():
-    resultado = discovery.discover_and_register(FastMCP("test"))
+def test_discovers_the_real_integrations():
+    result = discovery.discover_and_register(FastMCP("test"))
 
-    assert resultado.registered == INTEGRACIONES_REALES
-    assert resultado.without_tools == INTEGRACIONES_SIN_HERRAMIENTAS
-    assert not resultado.failed
-    assert not resultado.degraded
+    assert result.registered == REAL_INTEGRATIONS
+    assert result.without_tools == INTEGRATIONS_WITHOUT_TOOLS
+    assert not result.failed
+    assert not result.degraded
 
 
-def test_el_orden_es_determinista():
+def test_the_order_is_deterministic():
     # El catálogo y varios tests dependen de él; el orden del sistema de
     # ficheros no está garantizado, así que se ordena explícitamente.
-    primero = discovery.discover_and_register(FastMCP("a")).registered
-    segundo = discovery.discover_and_register(FastMCP("b")).registered
+    first = discovery.discover_and_register(FastMCP("a")).registered
+    second = discovery.discover_and_register(FastMCP("b")).registered
 
-    assert primero == segundo == tuple(sorted(primero))
+    assert first == second == tuple(sorted(first))
 
 
-def test_registra_de_verdad_las_tools():
+def test_really_registers_the_tools():
     mcp = FastMCP("test")
     discovery.discover_and_register(mcp)
 
-    nombres = {t.name for t in asyncio.run(mcp.list_tools())}
+    names = {t.name for t in asyncio.run(mcp.list_tools())}
     # Una de cada integración, para comprobar que no se queda a medias.
-    assert nombres >= {
+    assert names >= {
         "get_guardian_news",
         "get_nyt_news",
         "get_forecast",
@@ -103,69 +103,69 @@ def test_registra_de_verdad_las_tools():
     }
 
 
-def test_health_no_es_una_integracion():
-    resultado = discovery.discover_and_register(FastMCP("test"))
+def test_health_is_not_an_integration():
+    result = discovery.discover_and_register(FastMCP("test"))
 
-    assert "health" not in resultado.registered
+    assert "health" not in result.registered
 
 
 # ----- Añadir una integración sin tocar código existente -----
 
 
-def test_un_paquete_nuevo_aparece_sin_tocar_main(integracion_falsa):
-    integracion_falsa("integracion_nueva")
+def test_a_new_package_appears_without_touching_main(fake_integration):
+    fake_integration("integracion_nueva")
     mcp = FastMCP("test")
 
-    resultado = discovery.discover_and_register(mcp)
+    result = discovery.discover_and_register(mcp)
 
-    assert "integracion_nueva" in resultado.registered
-    nombres = {t.name for t in asyncio.run(mcp.list_tools())}
-    assert "tool_de_prueba" in nombres
+    assert "integracion_nueva" in result.registered
+    names = {t.name for t in asyncio.run(mcp.list_tools())}
+    assert "tool_de_prueba" in names
     # Y las de siempre siguen ahí.
-    assert set(INTEGRACIONES_REALES) <= set(resultado.registered)
+    assert set(REAL_INTEGRATIONS) <= set(result.registered)
 
 
 # ----- Aislamiento de fallos -----
 
 
-def test_una_integracion_que_revienta_no_tumba_a_las_demas(integracion_falsa):
-    integracion_falsa("integracion_rota", _TOOL_QUE_REVIENTA)
+def test_an_integration_that_blows_up_does_not_bring_down_the_rest(fake_integration):
+    fake_integration("integracion_rota", _TOOL_THAT_BLOWS_UP)
 
-    resultado = discovery.discover_and_register(FastMCP("test"))
+    result = discovery.discover_and_register(FastMCP("test"))
 
-    assert "integracion_rota" in resultado.failed
-    assert "RuntimeError" in resultado.failed["integracion_rota"]
-    assert resultado.degraded
+    assert "integracion_rota" in result.failed
+    assert "RuntimeError" in result.failed["integracion_rota"]
+    assert result.degraded
     # Las otras cuatro se registran igualmente. Un paquete roto
     # no puede dejar al sistema sin las herramientas restantes.
-    assert set(INTEGRACIONES_REALES) <= set(resultado.registered)
+    assert set(REAL_INTEGRATIONS) <= set(result.registered)
 
 
-def test_una_integracion_que_revienta_deja_su_traza(integracion_falsa):
+def test_an_integration_that_blows_up_leaves_its_traceback(fake_integration):
     """R10.2 (#292): el fallo no se propaga, para no tumbar a las demás, así que
     su traza sólo puede quedar en el registro. Hasta #292 quedaba el mensaje,
     que no dice en qué línea del `register` falló."""
-    integracion_falsa("integracion_rota", _TOOL_QUE_REVIENTA)
+    fake_integration("integracion_rota", _TOOL_THAT_BLOWS_UP)
 
-    with capture_logs() as registrado:
+    with capture_logs() as logged:
         discovery.discover_and_register(FastMCP("test"))
 
-    fallo = next(linea for linea in registrado if linea["event"] == "integracion.fallo")
-    assert "Traceback (most recent call last)" in fallo.get("traza", "")
-    assert "RuntimeError" in fallo.get("traza", "")
+    failure = next(line for line in logged if line["event"] == "integracion.fallo")
+    assert "Traceback (most recent call last)" in failure.get("traza", "")
+    assert "RuntimeError" in failure.get("traza", "")
 
 
-def test_un_paquete_sin_register_se_omite_sin_romper(integracion_falsa):
-    integracion_falsa("paquete_de_apoyo", _SIN_REGISTER)
+def test_a_package_without_register_is_skipped_without_breaking(fake_integration):
+    fake_integration("paquete_de_apoyo", _WITHOUT_REGISTER)
 
-    resultado = discovery.discover_and_register(FastMCP("test"))
+    result = discovery.discover_and_register(FastMCP("test"))
 
-    assert "paquete_de_apoyo" in resultado.failed
-    assert "paquete_de_apoyo" not in resultado.registered
-    assert set(INTEGRACIONES_REALES) <= set(resultado.registered)
+    assert "paquete_de_apoyo" in result.failed
+    assert "paquete_de_apoyo" not in result.registered
+    assert set(REAL_INTEGRATIONS) <= set(result.registered)
 
 
-def test_un_paquete_sin_modulo_tool_no_es_un_fallo(integracion_falsa):
+def test_a_package_without_a_tool_module_is_not_a_failure(fake_integration):
     """No publicar herramientas no es estar roto (#187).
 
     `llm/` es una integración —envuelve el servidor de modelos— que el sistema
@@ -175,11 +175,11 @@ def test_un_paquete_sin_modulo_tool_no_es_un_fallo(integracion_falsa):
     degradado. Un `tool.py` que existe y falla sigue siendo un fallo (el test
     de arriba).
     """
-    integracion_falsa("sin_herramientas", None)
+    fake_integration("sin_herramientas", None)
 
-    resultado = discovery.discover_and_register(FastMCP("test"))
+    result = discovery.discover_and_register(FastMCP("test"))
 
-    assert "sin_herramientas" in resultado.without_tools
-    assert "sin_herramientas" not in resultado.failed
-    assert "sin_herramientas" not in resultado.registered
-    assert not resultado.degraded
+    assert "sin_herramientas" in result.without_tools
+    assert "sin_herramientas" not in result.failed
+    assert "sin_herramientas" not in result.registered
+    assert not result.degraded

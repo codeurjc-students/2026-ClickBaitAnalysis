@@ -46,7 +46,7 @@ cambiar() {
 }
 
 echo "== $(date -Is) cambio a grabado"
-cambiar "-f compose.yaml -f compose.grabado.yaml" "registro-ollama-$ETIQUETA.log"
+cambiar "-f compose.yaml -f compose.recorded.yaml" "registro-ollama-$ETIQUETA.log"
 agente
 echo "== $(date -Is) reproducir-en"
 .venv/bin/python spikes/grabar_demostracion.py --reproducir-en "$API" 2>&1 \

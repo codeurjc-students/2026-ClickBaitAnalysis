@@ -51,7 +51,7 @@ DEV_SIZE = 0.25  # 0.25 * 0.8 = 20% del total.
 NAMES = ("train", "dev", "test")
 
 # Webis-17 (#78): la parte grande, partida para elegir y para probar.
-WEBIS_ORIGEN = "validation170630"
+WEBIS_SOURCE = "validation170630"
 WEBIS_DEV_SIZE = 0.2
 WEBIS_NAMES = ("webis_dev", "webis_test")
 
@@ -115,25 +115,25 @@ def create_webis_splits(force: bool = False) -> None:
             f"Ya existen splits de Webis en {SPLITS_DIR} ({', '.join(existing)})."
         )
 
-    registros = load_records(WEBIS_ORIGEN)
-    etiquetas = [registro["label"] for registro in registros]
+    records = load_records(WEBIS_SOURCE)
+    labels = [record["label"] for record in records]
     dev, test = train_test_split(
-        registros,
+        records,
         test_size=1 - WEBIS_DEV_SIZE,
-        stratify=etiquetas,
+        stratify=labels,
         random_state=SEED,
     )
 
     SPLITS_DIR.mkdir(parents=True, exist_ok=True)
-    for name, parte in zip(WEBIS_NAMES, (dev, test), strict=True):
+    for name, part in zip(WEBIS_NAMES, (dev, test), strict=True):
         with open(_path(name), "w", encoding="utf-8") as f:
-            for registro in parte:
-                fila = {
-                    "id": registro["id"],
-                    "headline": registro["headline"],
-                    "label": registro["label"],
+            for record in part:
+                row = {
+                    "id": record["id"],
+                    "headline": record["headline"],
+                    "label": record["label"],
                 }
-                f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def create_ta1c_splits(force: bool = False) -> None:
@@ -143,42 +143,42 @@ def create_ta1c_splits(force: bool = False) -> None:
     —el reparto viene del corpus—, pero que se puedan pisar sin querer es la
     costumbre que esa comprobación evita.
     """
-    from backend.evaluation.ta1c_extract import DESTINO_TEASERS
+    from backend.evaluation.ta1c_extract import TEASERS_DESTINATION
 
     existing = [p.name for p in map(_path, TA1C_NAMES) if p.exists()]
     if existing and not force:
         raise FileExistsError(
             f"Ya existen splits de TA1C en {SPLITS_DIR} ({', '.join(existing)})."
         )
-    if not DESTINO_TEASERS.exists():
+    if not TEASERS_DESTINATION.exists():
         raise FileNotFoundError(
-            f"No existe {DESTINO_TEASERS}. Sácalo con: "
+            f"No existe {TEASERS_DESTINATION}. Sácalo con: "
             "python -m backend.evaluation.ta1c_extract <tarball>"
         )
 
-    with gzip.open(DESTINO_TEASERS, "rt", encoding="utf-8") as f:
-        registros = [json.loads(linea) for linea in f]
+    with gzip.open(TEASERS_DESTINATION, "rt", encoding="utf-8") as f:
+        records = [json.loads(line) for line in f]
 
     SPLITS_DIR.mkdir(parents=True, exist_ok=True)
     for name in TA1C_NAMES:
-        parte = name.removeprefix("ta1c_")
+        part = name.removeprefix("ta1c_")
         with open(_path(name), "w", encoding="utf-8") as f:
-            for registro in registros:
-                if registro["parte"] != parte:
+            for record in records:
+                if record["parte"] != part:
                     continue
-                fila = {
-                    "id": registro["id"],
-                    "headline": registro["headline"],
-                    "label": registro["label"],
+                row = {
+                    "id": record["id"],
+                    "headline": record["headline"],
+                    "label": record["label"],
                 }
-                f.write(json.dumps(fila, ensure_ascii=False) + "\n")
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def load_split(name: str) -> list[tuple[str, int]]:
     """Carga un split persistido → lista de (headline, label)."""
-    conocidos = NAMES + WEBIS_NAMES + TA1C_NAMES
-    if name not in conocidos:
-        raise ValueError(f"Split desconocido: {name!r} (usa uno de {conocidos})")
+    known = NAMES + WEBIS_NAMES + TA1C_NAMES
+    if name not in known:
+        raise ValueError(f"Split desconocido: {name!r} (usa uno de {known})")
     path = _path(name)
     if not path.exists():
         raise FileNotFoundError(
@@ -194,12 +194,12 @@ if __name__ == "__main__":
 
     if "webis" in sys.argv:
         create_webis_splits()
-        nombres = WEBIS_NAMES
+        names = WEBIS_NAMES
     elif "ta1c" in sys.argv:
         create_ta1c_splits()
-        nombres = TA1C_NAMES
+        names = TA1C_NAMES
     else:
         create_splits()
-        nombres = NAMES
-    for name in nombres:
+        names = NAMES
+    for name in names:
         print(f"{name}: {len(load_split(name))} titulares -> {_path(name)}")

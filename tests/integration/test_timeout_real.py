@@ -30,34 +30,34 @@ from backend.core.mcp.tools import ToolTimeout
 
 pytestmark = pytest.mark.integration
 
-PUERTO = 8799
-URL = f"http://127.0.0.1:{PUERTO}/mcp"
+PORT = 8799
+URL = f"http://127.0.0.1:{PORT}/mcp"
 
 TIMEOUT = 2.0  # lo que se le concede al cliente
-DORMIR = 10.0  # lo que tarda la tool: cinco veces más
-GUARDIA = 25.0  # si se pasa de aquí, es que sigue colgándose
+SLEEP = 10.0  # lo que tarda la tool: cinco veces más
+GUARD = 25.0  # si se pasa de aquí, es que sigue colgándose
 
 
-class Tardanza(TypedDict):
-    dormidos: float
+class Delay(TypedDict):
+    slept: float
 
 
-def _construir_servidor() -> FastMCP:
+def _build_server() -> FastMCP:
     mcp = FastMCP("test-lento")
     mcp.settings.host = "127.0.0.1"
-    mcp.settings.port = PUERTO
+    mcp.settings.port = PORT
 
     @mcp.tool()
-    async def dormir(segundos: float) -> Tardanza:
+    async def sleep(seconds: float) -> Delay:
         """Duerme sin bloquear el bucle de eventos del servidor."""
-        await asyncio.sleep(segundos)
-        return {"dormidos": segundos}
+        await asyncio.sleep(seconds)
+        return {"slept": seconds}
 
     return mcp
 
 
 @pytest.fixture(scope="module")
-def servidor_lento():
+def slow_server():
     """Levanta el servidor en un proceso aparte y espera a que escuche.
 
     En un proceso y no en un hilo porque `mcp.run()` monta su propio bucle de
@@ -65,42 +65,42 @@ def servidor_lento():
     """
     import subprocess
 
-    guion = (
+    script = (
         "import sys; sys.path.insert(0, '.'); "
-        "from tests.integration.test_timeout_real import _construir_servidor; "
-        "_construir_servidor().run(transport='streamable-http')"
+        "from tests.integration.test_timeout_real import _build_server; "
+        "_build_server().run(transport='streamable-http')"
     )
-    proceso = subprocess.Popen(
-        [sys.executable, "-c", guion],
+    process = subprocess.Popen(
+        [sys.executable, "-c", script],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
 
-    limite = time.time() + 30
-    while time.time() < limite:
+    limit = time.time() + 30
+    while time.time() < limit:
         import socket
 
         with socket.socket() as s:
-            if s.connect_ex(("127.0.0.1", PUERTO)) == 0:
+            if s.connect_ex(("127.0.0.1", PORT)) == 0:
                 break
         time.sleep(0.3)
     else:
-        proceso.kill()
+        process.kill()
         pytest.fail("el servidor de prueba no llegó a escuchar")
 
     yield
-    proceso.kill()
-    proceso.wait(timeout=10)
+    process.kill()
+    process.wait(timeout=10)
 
 
 @pytest.fixture
-def apuntando_al_lento(monkeypatch, servidor_lento):
+def pointing_at_slow(monkeypatch, slow_server):
     monkeypatch.setattr(settings, "mcp_servers", [URL])
     monkeypatch.setattr(settings, "mcp_execute_timeout", TIMEOUT)
     monkeypatch.setattr(settings, "mcp_timeout", TIMEOUT)
 
 
-def test_una_tool_lenta_corta_en_vez_de_colgarse(apuntando_al_lento):
+def test_a_slow_tool_is_cut_off_instead_of_hanging(pointing_at_slow):
     """EL test de este issue. Antes del arreglo, esta llamada no volvía nunca.
 
     La cota es generosa a propósito: al agotarse el corte, cerrar la sesión aún
@@ -109,25 +109,25 @@ def test_una_tool_lenta_corta_en_vez_de_colgarse(apuntando_al_lento):
     que importa es que esté ACOTADO, no que sea exacto.
     """
 
-    async def llamar():
-        return await execute_tool("dormir", {"segundos": DORMIR})
+    async def call():
+        return await execute_tool("sleep", {"seconds": SLEEP})
 
     t0 = time.perf_counter()
     with pytest.raises(ToolTimeout):
-        asyncio.run(asyncio.wait_for(llamar(), timeout=GUARDIA))
-    transcurrido = time.perf_counter() - t0
+        asyncio.run(asyncio.wait_for(call(), timeout=GUARD))
+    elapsed = time.perf_counter() - t0
 
-    assert transcurrido < GUARDIA - 1, "siguió colgándose hasta el vigilante"
-    assert transcurrido >= TIMEOUT, "cortó antes de tiempo"
+    assert elapsed < GUARD - 1, "siguió colgándose hasta el vigilante"
+    assert elapsed >= TIMEOUT, "cortó antes de tiempo"
 
 
-def test_una_tool_rapida_sigue_respondiendo(apuntando_al_lento):
+def test_a_fast_tool_still_responds(pointing_at_slow):
     """El corte no puede haberse llevado por delante el camino normal."""
 
-    async def llamar():
-        return await execute_tool("dormir", {"segundos": 0.1})
+    async def call():
+        return await execute_tool("sleep", {"seconds": 0.1})
 
-    respuesta = asyncio.run(asyncio.wait_for(llamar(), timeout=GUARDIA))
+    response = asyncio.run(asyncio.wait_for(call(), timeout=GUARD))
 
-    assert respuesta.status.value == "ok"
-    assert respuesta.data == {"dormidos": 0.1}
+    assert response.status.value == "ok"
+    assert response.data == {"slept": 0.1}

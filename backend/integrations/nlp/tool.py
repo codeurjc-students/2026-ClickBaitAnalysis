@@ -13,33 +13,33 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
-from backend.core.idioma import INGLES, Idioma, detectar
+from backend.core.language import ENGLISH, Language, detect_language
 from backend.core.observability import log_tool_invocation
-from backend.core.texto import es_ausente, motivo_si_vacio
-from backend.integrations.metadata import SOLO_LECTURA, tool_meta
+from backend.core.text import is_absent, reason_if_empty
+from backend.integrations.metadata import READ_ONLY, tool_meta
 from backend.integrations.nlp import dedicated, lexical, linear, model_cards
 from backend.integrations.nlp.factory import (
-    ficha_efectiva,
+    effective_card,
     get_incoherence_detector,
-    get_invocacion,
+    get_invocation,
     get_model_id,
     get_nlp_backend,
     get_threshold,
     get_top_cues,
-    idiomas_de,
-    motivo_si_el_cuerpo_no_se_compara,
-    motivo_si_no_se_analiza,
+    languages_of,
+    reason_if_body_not_compared,
+    reason_if_not_analyzed,
 )
 from backend.integrations.nlp.outputs import (
-    Etiqueta,
-    FichaModelo,
-    SalidaIncoherencia,
-    SalidaLexica,
-    SalidaLineal,
+    IncoherenceOutput,
+    Label,
+    LexicalOutput,
+    LinearOutput,
+    ModelCard,
 )
 
 
-def _idioma_si_se_analiza(signal: str, texto: str) -> Idioma:
+def _language_if_analyzed(signal: str, text: str) -> Language:
     """El idioma del titular, si la señal lo analiza; si no, corta con el motivo.
 
     La misma puerta que `_run_signals`, para quien llama a una señal suelta: el
@@ -51,13 +51,13 @@ def _idioma_si_se_analiza(signal: str, texto: str) -> Idioma:
     que el detector no sabe. Hasta entonces era una puerta para todas a la vez
     (#229).
     """
-    idioma = detectar(texto)
-    if motivo := motivo_si_no_se_analiza(signal, idioma):
-        raise ToolError(motivo)
-    return idioma
+    language = detect_language(text)
+    if reason := reason_if_not_analyzed(signal, language):
+        raise ToolError(reason)
+    return language
 
 
-def _con_idioma(salida: Any, idioma: Idioma) -> Any:
+def _with_language(output: Any, language: Language) -> Any:
     """La salida del detector, con el idioma en que se analizó (#230).
 
     `Any` porque la salida del detector ya lo es (`ToolResult.unwrap`): la forma
@@ -65,7 +65,7 @@ def _con_idioma(salida: Any, idioma: Idioma) -> Any:
     El orquestador añade lo mismo a cada `data`, así que el contrato dice la
     verdad en las dos rutas.
     """
-    return {**salida, "language": idioma}
+    return {**output, "language": language}
 
 
 def register(mcp: FastMCP):
@@ -80,9 +80,9 @@ def register(mcp: FastMCP):
     # y también por llamada: una constante aquí volvería a congelarlos. Lo
     # mismo los umbrales y el tope de pistas del lineal (#93).
 
-    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=SOLO_LECTURA)
+    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=READ_ONLY)
     @log_tool_invocation
-    async def detect_clickbait(headline: str) -> Etiqueta:
+    async def detect_clickbait(headline: str) -> Label:
         """Clasifica un titular como clickbait o noticia factual con un modelo de caja negra.
 
         Por defecto es un clasificador neuronal afinado para esta tarea sobre
@@ -110,24 +110,24 @@ def register(mcp: FastMCP):
             Si el modelo falla: no se puede cargar o, por la vía remota, no
             responde (timeout, caída del proveedor o falta de crédito).
         """
-        idioma = _idioma_si_se_analiza("detect_clickbait", headline)
+        language = _language_if_analyzed("detect_clickbait", headline)
         # El modelo, el modo y las etiquetas, de la configuración (#159), los
         # del idioma del titular (#230).
-        invocacion = get_invocacion("detect_clickbait", idioma)
+        invocation = get_invocation("detect_clickbait", language)
         response = await dedicated.detect(
             get_nlp_backend(),
             headline,
-            invocacion.id,
-            invocacion.task,
-            invocacion.labels,
+            invocation.id,
+            invocation.task,
+            invocation.labels,
         )
         if not response.has_content():
             raise ToolError(response.error or "Error al analizar el titular")
-        return _con_idioma(response.unwrap(), idioma)
+        return _with_language(response.unwrap(), language)
 
-    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=SOLO_LECTURA)
+    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=READ_ONLY)
     @log_tool_invocation
-    async def analyze_sentiment(text: str) -> Etiqueta:
+    async def analyze_sentiment(text: str) -> Label:
         """Analiza el sentimiento de un texto (p.ej. un titular de noticia).
 
         Clasifica en tres clases: positive, neutral o negative, con un modelo
@@ -146,21 +146,21 @@ def register(mcp: FastMCP):
         """
         # Antes que el idioma: el detector da por inglés un texto vacío, y el
         # modelo clasificaba la nada (R3.5, #292).
-        if motivo := motivo_si_vacio(text, "El texto"):
-            raise ToolError(motivo)
-        idioma = _idioma_si_se_analiza("analyze_sentiment", text)
+        if reason := reason_if_empty(text, "El texto"):
+            raise ToolError(reason)
+        language = _language_if_analyzed("analyze_sentiment", text)
         response = await get_nlp_backend().classify(
-            text, get_model_id("analyze_sentiment", idioma)
+            text, get_model_id("analyze_sentiment", language)
         )
         if not response.has_content():
             raise ToolError(response.error or "Error al analizar el sentimiento")
-        return _con_idioma(response.unwrap(), idioma)
+        return _with_language(response.unwrap(), language)
 
-    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=SOLO_LECTURA)
+    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=READ_ONLY)
     @log_tool_invocation
     async def detect_clickbait_incoherence(
         headline: str, content: str
-    ) -> SalidaIncoherencia:
+    ) -> IncoherenceOutput:
         """Detecta posible clickbait midiendo la (in)coherencia entre titular y cuerpo.
 
         Genera embeddings del titular y del contenido con un modelo de
@@ -187,34 +187,34 @@ def register(mcp: FastMCP):
         """
         # Un titular vacío, antes que nada: el detector de idioma lo daría por
         # inglés, y se medía su similitud con el cuerpo (R3.5, #292).
-        if motivo := motivo_si_vacio(headline, "El titular"):
-            raise ToolError(motivo)
+        if reason := reason_if_empty(headline, "El titular"):
+            raise ToolError(reason)
         # El idioma antes que el cuerpo, como en `_run_signals`: con un titular
         # que no se analiza, pedir el cuerpo sería una pista falsa (#229).
-        idioma = _idioma_si_se_analiza("detect_clickbait_incoherence", headline)
+        language = _language_if_analyzed("detect_clickbait_incoherence", headline)
         # Un cuerpo que sólo dice «None» no es un cuerpo (#197): medir la
         # similitud contra esa palabra daría un «incoherente» inventado. El
         # error vuelve al modelo del agente para que lo corrija.
-        if es_ausente(content):
+        if is_absent(content):
             raise ToolError(
                 "Hace falta el cuerpo o el teaser de la noticia para medir la "
                 "incoherencia; sin él, esta señal no se puede aplicar."
             )
         # Ni un cuerpo en un idioma que no compara: el modelo que los compara es
-        # de un idioma (`motivo_si_el_cuerpo_no_se_compara` dice por qué, #229).
-        motivo_del_cuerpo = motivo_si_el_cuerpo_no_se_compara(detectar(content))
-        if motivo_del_cuerpo:
-            raise ToolError(motivo_del_cuerpo)
-        response = await get_incoherence_detector(idioma).detect(headline, content)
+        # de un idioma (`reason_if_body_not_compared` dice por qué, #229).
+        body_reason = reason_if_body_not_compared(detect_language(content))
+        if body_reason:
+            raise ToolError(body_reason)
+        response = await get_incoherence_detector(language).detect(headline, content)
         if not response.has_content():
             raise ToolError(
                 response.error or "Error al analizar incoherencia en el titular"
             )
-        return _con_idioma(response.unwrap(), idioma)
+        return _with_language(response.unwrap(), language)
 
-    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=SOLO_LECTURA)
+    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=READ_ONLY)
     @log_tool_invocation
-    async def detect_clickbait_lexical(headline: str) -> SalidaLexica:
+    async def detect_clickbait_lexical(headline: str) -> LexicalOutput:
         """
         Detecta clickbait por pistas léxicas y estructurales del titular (señal explicable).
 
@@ -236,17 +236,17 @@ def register(mcp: FastMCP):
         Raises:
             Si el titular está vacío.
         """
-        idioma = _idioma_si_se_analiza("detect_clickbait_lexical", headline)
+        language = _language_if_analyzed("detect_clickbait_lexical", headline)
         response = lexical.detect(
-            headline, get_threshold("detect_clickbait_lexical", idioma)
+            headline, get_threshold("detect_clickbait_lexical", language)
         )
         if not response.has_content():
             raise ToolError(response.error or "Error al analizar léxico en el titular")
-        return _con_idioma(response.unwrap(), idioma)
+        return _with_language(response.unwrap(), language)
 
-    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=SOLO_LECTURA)
+    @mcp.tool(meta=tool_meta("Señales de análisis", __name__), annotations=READ_ONLY)
     @log_tool_invocation
-    async def detect_clickbait_linear(headline: str) -> SalidaLineal:
+    async def detect_clickbait_linear(headline: str) -> LinearOutput:
         """Da la probabilidad de que un titular sea clickbait y las pistas que la explican.
 
         Es el modelo entrenado en este proyecto: una regresión logística sobre
@@ -269,17 +269,17 @@ def register(mcp: FastMCP):
         """
         # Sin idioma para el detector: es bilingüe desde #231, con los mismos
         # pesos para los dos idiomas. El idioma sí va en la salida, como en todas.
-        idioma = _idioma_si_se_analiza("detect_clickbait_linear", headline)
+        language = _language_if_analyzed("detect_clickbait_linear", headline)
         response = linear.predict(headline, get_top_cues())
         if not response.has_content():
             raise ToolError(response.error or "Error al predecir clickbait")
-        return _con_idioma(response.unwrap(), idioma)
+        return _with_language(response.unwrap(), language)
 
     # Utilidad, no señal: describe los modelos, no analiza nada. Es el caso que
     # demuestra que la categoría no se puede derivar del paquete.
-    @mcp.tool(meta=tool_meta("Utilidades", __name__), annotations=SOLO_LECTURA)
+    @mcp.tool(meta=tool_meta("Utilidades", __name__), annotations=READ_ONLY)
     @log_tool_invocation
-    async def describe_models() -> list[FichaModelo]:
+    async def describe_models() -> list[ModelCard]:
         """Divulga los modelos/señales que emplea el sistema (transparencia, R3.9).
 
         Devuelve, por cada señal y cada idioma que analiza, su nombre, tarea,
@@ -296,11 +296,11 @@ def register(mcp: FastMCP):
         # por configuración, esto publica ese id y deja de publicar unas medidas
         # que eran del anterior (#119).
         #
-        # Y desde #230, una por cada idioma que analiza cada señal (`idiomas_de`,
+        # Y desde #230, una por cada idioma que analiza cada señal (`languages_of`,
         # la misma regla que la puerta): la de un modelo que no se ejecuta no
         # sale, y la de uno puesto por configuración en español, sí.
         return [
-            ficha_efectiva(senal, idioma)
-            for senal in model_cards.fichas_en(INGLES)
-            for idioma in idiomas_de(senal)
+            effective_card(signal, language)
+            for signal in model_cards.cards_in(ENGLISH)
+            for language in languages_of(signal)
         ]

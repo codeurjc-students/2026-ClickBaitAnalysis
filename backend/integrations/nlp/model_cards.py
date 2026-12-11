@@ -16,10 +16,10 @@ etiquetas — todo código, que es justo lo que el requisito excluye.
 
 **Se cumple desde #119**: el id de cada señal se pone en ``NLP_MODELS`` (y en
 ``NLP_MODELS_ES`` desde #230), con esta ficha como defecto, y
-``factory.ficha_efectiva`` publica el modelo que se ejecuta de verdad. La tensión
+``factory.effective_card`` publica el modelo que se ejecuta de verdad. La tensión
 que quedaba —cada modelo trae su propio vocabulario de etiquetas— la resolvió
 #159 para ``detect_clickbait``, la única señal que las traduce: su entrada puede
-llevar también el modo de invocación y las etiquetas (``ModeloConInvocacion``).
+llevar también el modo de invocación y las etiquetas (``ModelWithInvocation``).
 
 TRES CAMPOS QUE PARECEN LO MISMO Y NO LO SON
 
@@ -43,7 +43,7 @@ vuelvan a separarse.
 LA REVISIÓN DE LOS PESOS (#234)
 
 ``revision`` es el commit del Hub de los pesos que se midieron, entero.
-``docker/hornear_modelos.py`` descarga justo ése, no lo que haya en ``main``
+``docker/bake_models.py`` descarga justo ése, no lo que haya en ``main``
 el día en que se construye la imagen: si el autor de un modelo sube otros
 pesos, la imagen sigue sirviendo los medidos. Cambiarla es cambiar de
 modelo, y las medidas de la ficha se repiten antes (#119). Es ``None`` donde
@@ -69,7 +69,7 @@ resultado, y sale por ``describe_models``, el catálogo y la pantalla de Sistema
 el sistema, y **no se publica**. Estaban mezclados, y el agente le repetía a
 cualquiera que ``torch`` no viene en ``requirements.txt``. Van en la misma ficha
 para que, si el modelo cambia, se vean en el mismo sitio; la que se publica la
-construye ``factory.ficha_efectiva``, que es la única puerta.
+construye ``factory.effective_card``, que es la única puerta.
 
 UNA FICHA POR SEÑAL E IDIOMA (#230)
 
@@ -82,18 +82,18 @@ tipo— es el mismo en todos los idiomas, y un test lo exige: el veredicto
 agrega por dimensión, y una señal no puede medir otra cosa según el idioma.
 """
 
-from backend.core.idioma import ESPANOL, INGLES, NOMBRES, Idioma
-from backend.integrations.nlp.outputs import FichaModelo
+from backend.core.language import ENGLISH, LANGUAGE_NAMES, SPANISH, Language
+from backend.integrations.nlp.outputs import ModelCard
 
 
-class FichaDeclarada(FichaModelo):
+class DeclaredCard(ModelCard):
     """La ficha tal como se escribe aquí: la publicada más las notas de quien
     opera el sistema (#211), que no salen por ninguna vía pública."""
 
     operation: list[str]
 
 
-def model_id_de(signal: str, idioma: Idioma) -> str:
+def model_id_of(signal: str, language: Language) -> str:
     """El id de HuggingFace de una señal en un idioma, exigiendo que lo tenga.
 
     ``model_id`` es ``None`` a propósito en el léxico y el lineal, que no son un
@@ -109,16 +109,18 @@ def model_id_de(signal: str, idioma: Idioma) -> str:
     olvidara recibiría el modelo inglés para un titular en español sin que
     nada fallara, que es justo lo que #229 vino a cortar.
     """
-    ficha = ficha_declarada(signal, idioma)
-    if ficha is None:
-        raise ValueError(f"La señal «{signal}» no tiene ficha en {NOMBRES[idioma]}.")
-    identificador = ficha["model_id"]
-    if identificador is None:
+    card = declared_card(signal, language)
+    if card is None:
+        raise ValueError(
+            f"La señal «{signal}» no tiene ficha en {LANGUAGE_NAMES[language]}."
+        )
+    identifier = card["model_id"]
+    if identifier is None:
         raise ValueError(f"La señal «{signal}» no usa un modelo descargable.")
-    return identificador
+    return identifier
 
 
-def fichas_en(idioma: Idioma) -> dict[str, FichaDeclarada]:
+def cards_in(language: Language) -> dict[str, DeclaredCard]:
     """Índice de las fichas de un idioma por nombre de tool.
 
     Vive aquí y no en quien lo usa porque lo necesitan varios consumidores —la
@@ -127,23 +129,25 @@ def fichas_en(idioma: Idioma) -> dict[str, FichaDeclarada]:
     divergiendo. Era ``cards_by_signal()`` hasta #230, cuando cada señal pasó
     a poder tener una ficha por idioma.
     """
-    return {card["signal"]: card for card in MODEL_CARDS if card["language"] == idioma}
+    return {
+        card["signal"]: card for card in MODEL_CARDS if card["language"] == language
+    }
 
 
-def ficha_declarada(signal: str, idioma: Idioma) -> FichaDeclarada | None:
+def declared_card(signal: str, language: Language) -> DeclaredCard | None:
     """La ficha de una señal en un idioma, o ``None`` si no tiene (#230).
 
     ``None`` dice que ningún modelo declarado analiza la señal en ese idioma;
     si se ejecuta igual, por configuración o con su motivo de no hacerlo, lo
     decide la factoría.
     """
-    return fichas_en(idioma).get(signal)
+    return cards_in(language).get(signal)
 
 
-MODEL_CARDS: list[FichaDeclarada] = [
+MODEL_CARDS: list[DeclaredCard] = [
     {
         "signal": "detect_clickbait",
-        "language": INGLES,
+        "language": ENGLISH,
         "model_id": "Stremie/roberta-base-clickbait",
         "revision": "517de05db9ba2bf977c6c653d2f03265b74317a8",
         "name": "RoBERTa dedicado (entrenado en Webis-17)",
@@ -172,7 +176,7 @@ MODEL_CARDS: list[FichaDeclarada] = [
     },
     {
         "signal": "analyze_sentiment",
-        "language": INGLES,
+        "language": ENGLISH,
         "model_id": "cardiffnlp/twitter-roberta-base-sentiment-latest",
         "revision": "3216a57f2a0d9c45a2e6c20157c20c49fb4bf9c7",
         "name": "RoBERTa afinado en tuits (3 clases)",
@@ -195,7 +199,7 @@ MODEL_CARDS: list[FichaDeclarada] = [
     },
     {
         "signal": "detect_clickbait_incoherence",
-        "language": INGLES,
+        "language": ENGLISH,
         "dimension": "deception",
         "model_id": "sentence-transformers/all-MiniLM-L6-v2",
         "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
@@ -218,7 +222,7 @@ MODEL_CARDS: list[FichaDeclarada] = [
     },
     {
         "signal": "detect_clickbait_lexical",
-        "language": INGLES,
+        "language": ENGLISH,
         "dimension": "form",
         # Sin `model_id`: no hay nada que descargar. Son regex y listas de cues.
         "model_id": None,
@@ -240,7 +244,7 @@ MODEL_CARDS: list[FichaDeclarada] = [
     },
     {
         "signal": "detect_clickbait_linear",
-        "language": INGLES,
+        "language": ENGLISH,
         "dimension": "form",
         # Sin `model_id`: los pesos son un JSON del repo, no un modelo de la Hub.
         "model_id": None,
@@ -265,7 +269,7 @@ MODEL_CARDS: list[FichaDeclarada] = [
     },
     {
         "signal": "detect_clickbait_linear",
-        "language": ESPANOL,
+        "language": SPANISH,
         "dimension": "form",
         # El mismo modelo que la ficha inglesa: es bilingüe desde #231.
         "model_id": None,
@@ -288,7 +292,7 @@ MODEL_CARDS: list[FichaDeclarada] = [
     },
     {
         "signal": "detect_clickbait",
-        "language": ESPANOL,
+        "language": SPANISH,
         "model_id": "ggcastle/beto-clickbait-es",
         "revision": "03c31ac0c288a982fb2aa02755a9bd0abb43078e",
         "name": "BETO afinado en TA1C (entrenado en este proyecto)",
@@ -307,13 +311,13 @@ MODEL_CARDS: list[FichaDeclarada] = [
         ],
         "operation": [
             "SIN VÍA REMOTA, como la inglesa: ningún proveedor de Hugging Face lo sirve (`inferenceProviderMapping` vacío, comprobado el 2026-10-09), y desde el 7 oct 2026 la vía remota exige crédito (#236).",
-            "La vía local DEPENDE DE `torch`, que `requirements.txt` no trae, como la inglesa; la imagen lo instala (#162). Lo hornea `docker/hornear_modelos.py` desde un repositorio público, sin token: unos 440 MB más. En CPU (Ryzen 5 5600G, 6 hilos), 0.076 s por titular (mediana) y 0.103 s el p95.",
+            "La vía local DEPENDE DE `torch`, que `requirements.txt` no trae, como la inglesa; la imagen lo instala (#162). Lo hornea `docker/bake_models.py` desde un repositorio público, sin token: unos 440 MB más. En CPU (Ryzen 5 5600G, 6 hilos), 0.076 s por titular (mediana) y 0.103 s el p95.",
         ],
         "backend": "local",
     },
     {
         "signal": "analyze_sentiment",
-        "language": ESPANOL,
+        "language": SPANISH,
         "model_id": "lxyuan/distilbert-base-multilingual-cased-sentiments-student",
         "revision": "cf991100d706c13c0a080c097134c05b7f436c45",
         "name": "DistilBERT multilingüe de sentimiento (3 clases)",
@@ -330,7 +334,7 @@ MODEL_CARDS: list[FichaDeclarada] = [
             "Lee como mucho 512 piezas de su tokenizador: de un texto más largo, como el cuerpo de una noticia, sólo cuenta el principio, y no se avisa. Hasta la revisión de antes de congelar, uno así salía en `error` (`spikes/recorte_512.py`).",
         ],
         "operation": [
-            "La vía local DEPENDE DE `torch`, que `requirements.txt` no trae, como el tono inglés; la imagen lo instala (#162). Trae tokenizador rápido (`tokenizer.json`), así que no necesita `sentencepiece`. Lo hornea `docker/hornear_modelos.py`: unos 540 MB más.",
+            "La vía local DEPENDE DE `torch`, que `requirements.txt` no trae, como el tono inglés; la imagen lo instala (#162). Trae tokenizador rápido (`tokenizer.json`), así que no necesita `sentencepiece`. Lo hornea `docker/bake_models.py`: unos 540 MB más.",
             "`hf-inference` lo sirve en remoto (comprobado el 2026-10-09), pero desde el 7 oct 2026 la vía remota exige crédito (#236).",
         ],
         "backend": "local",

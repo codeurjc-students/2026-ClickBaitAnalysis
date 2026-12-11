@@ -16,7 +16,7 @@ la nomenclatura del Clickbait Challenge.
 - ``train170331`` — 2.459. El extracto original de #76, y el que por defecto
   siguen cargando quienes ya llamaban a ``load_external()``.
 - ``validation170630`` — 19.484. Ocho veces más, y trae los CINCO juicios
-  individuales de cada anotador (ver ``eval_ambiguedad``).
+  individuales de cada anotador (ver ``eval_ambiguity``).
 
 Ejecutar:  python -m backend.evaluation.eval_external [split]
 """
@@ -39,21 +39,21 @@ SPLITS = {
 # Se conserva como defecto el de #76 para que los números ya publicados sigan
 # saliendo con la misma llamada: cambiar el defecto reescribiría en silencio el
 # significado de todo lo medido antes.
-SPLIT_POR_DEFECTO = "train170331"
+DEFAULT_SPLIT = "train170331"
 
 
-def _ruta(split: str) -> Path:
+def _path(split: str) -> Path:
     if split not in SPLITS:
         raise ValueError(f"split desconocido «{split}»; hay {sorted(SPLITS)}")
     return _EXTERNAL_DIR / SPLITS[split]
 
 
-def load_external(split: str = SPLIT_POR_DEFECTO) -> list[tuple[str, int, float]]:
+def load_external(split: str = DEFAULT_SPLIT) -> list[tuple[str, int, float]]:
     """Extracto vendorizado -> lista de (headline, label, truthMean)."""
     return [(r["headline"], r["label"], r["truthMean"]) for r in load_records(split)]
 
 
-def load_records(split: str = SPLIT_POR_DEFECTO) -> list[dict]:
+def load_records(split: str = DEFAULT_SPLIT) -> list[dict]:
     """Igual, pero sin tirar campos.
 
     ``load_external`` devuelve ternas por compatibilidad con sus consumidores,
@@ -61,14 +61,14 @@ def load_records(split: str = SPLIT_POR_DEFECTO) -> list[dict]:
     justamente lo que hace falta para cruzar splits y para medir el techo de la
     tarea. Quien los necesite usa esta.
     """
-    with gzip.open(_ruta(split), "rt", encoding="utf-8") as f:
-        return [json.loads(linea) for linea in f]
+    with gzip.open(_path(split), "rt", encoding="utf-8") as f:
+        return [json.loads(line) for line in f]
 
 
 if __name__ == "__main__":
     import sys
 
-    split = sys.argv[1] if len(sys.argv) > 1 else SPLIT_POR_DEFECTO
+    split = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SPLIT
     print(f"split: {split}")
     data = load_external(split)
     y_true = [label for _, label, _ in data]

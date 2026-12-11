@@ -6,8 +6,8 @@ hay una implementación, `ollama.py`, y la elige `factory.py`.
 
 Los tipos son NEUTRALES, no el formato de Ollama: con otro proveedor, el agente
 no cambiaría. Las claves van en inglés, como las del dominio (#134), porque
-van al contrato de la API: `Medidas` en cada paso de `GET /chat/{id}` y
-`Disponibilidad` en `GET /agent` (#189).
+van al contrato de la API: `Metrics` en cada paso de `GET /chat/{id}` y
+`Availability` en `GET /agent` (#189).
 """
 
 from abc import ABC, abstractmethod
@@ -19,17 +19,17 @@ from backend.core.models import ToolResult
 
 # Quien quiere ver la vuelta según se escribe: recibe cada trozo de la respuesta
 # y del razonamiento, en ese orden, con uno de los dos vacío si sólo llega el otro.
-AlTrozo = Callable[[str, str], None]
+OnChunk = Callable[[str, str], None]
 
 
-class LlamadaHerramienta(TypedDict):
+class ToolCall(TypedDict):
     """Una herramienta que el modelo pide ejecutar, con sus argumentos."""
 
     name: str
     arguments: dict
 
 
-class Mensaje(TypedDict):
+class Message(TypedDict):
     """Un turno de la conversación con el modelo.
 
     `tool_calls` sólo aparece en los del asistente que piden herramientas, y
@@ -38,11 +38,11 @@ class Mensaje(TypedDict):
 
     role: Literal["system", "user", "assistant", "tool"]
     content: str
-    tool_calls: NotRequired[list[LlamadaHerramienta]]
+    tool_calls: NotRequired[list[ToolCall]]
     tool_name: NotRequired[str]
 
 
-class Herramienta(TypedDict):
+class ToolSpec(TypedDict):
     """Lo que el modelo necesita saber de una herramienta para poder pedirla.
 
     `parameters` es el `inputSchema` que publica MCP, que ya es JSON Schema: pasa
@@ -54,7 +54,7 @@ class Herramienta(TypedDict):
     parameters: dict
 
 
-class Medidas(TypedDict):
+class Metrics(TypedDict):
     """Lo que el propio servidor dice que costó una respuesta.
 
     `prompt_tokens` es lo que el servidor EVALUÓ del prompt en esta llamada. Con
@@ -71,26 +71,26 @@ class Medidas(TypedDict):
     total_s: float
 
 
-class Respuesta(TypedDict):
+class LLMResponse(TypedDict):
     """Una vuelta del modelo: su texto, las herramientas que pide, o las dos.
 
-    `cortada` es que el servidor la paró por un límite —el tope de salida o la
+    `truncated` es que el servidor la paró por un límite —el tope de salida o la
     ventana llena—, no que el modelo terminara (#208). Un texto cortado puede
     parecer una respuesta entera, así que quien lo lea decide qué hacer con él.
-    No va en `Medidas`, que se publica en la traza: sólo lo necesita el agente.
+    No va en `Metrics`, que se publica en la traza: sólo lo necesita el agente.
     """
 
     content: str
-    tool_calls: list[LlamadaHerramienta]
-    metrics: Medidas
-    cortada: bool
+    tool_calls: list[ToolCall]
+    metrics: Metrics
+    truncated: bool
 
 
-Estado = Literal["not_configured", "unreachable", "model_missing", "available"]
+Status = Literal["not_configured", "unreachable", "model_missing", "available"]
 
 
 @dataclass(frozen=True)
-class Disponibilidad:
+class Availability:
     """Si el asistente se puede usar ahora, y por qué no, si no se puede.
 
     `detail` es PÚBLICO: la interfaz lo enseña para explicar por qué no hay
@@ -98,7 +98,7 @@ class Disponibilidad:
     excepción (#163).
     """
 
-    status: Estado
+    status: Status
     detail: str
     model: str | None = None
 
@@ -109,25 +109,25 @@ class LLMBackend(ABC):
     @abstractmethod
     async def chat(
         self,
-        messages: list[Mensaje],
-        tools: list[Herramienta],
+        messages: list[Message],
+        tools: list[ToolSpec],
         *,
         think: bool = False,
-        al_trozo: AlTrozo | None = None,
+        on_chunk: OnChunk | None = None,
     ) -> ToolResult:
         """Una vuelta: el modelo lee la conversación y responde, pide
         herramientas, o las dos cosas.
 
-        DEBE devolver `ToolResult.ok(Respuesta)`, o un fallo con un mensaje que
+        DEBE devolver `ToolResult.ok(LLMResponse)`, o un fallo con un mensaje que
         se pueda publicar tal cual: un fallo que viaja como valor lo sanea
         quien lo crea (#185).
 
-        Con `al_trozo`, avisa de cada trozo según lo escribe el modelo, si el
+        Con `on_chunk`, avisa de cada trozo según lo escribe el modelo, si el
         backend lo sabe hacer; si no, no avisa, y la respuesta llega igual. Lo
         que devuelve es el mismo con o sin él.
         """
 
     @abstractmethod
-    async def disponibilidad(self) -> Disponibilidad:
+    async def availability(self) -> Availability:
         """Si el servidor responde y tiene el modelo configurado, preguntado
         ahora mismo. Nunca lanza: todo fallo es un estado."""

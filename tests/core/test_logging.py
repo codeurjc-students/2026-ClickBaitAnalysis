@@ -5,7 +5,7 @@ from pydantic import SecretStr
 from structlog.testing import capture_logs
 
 from backend.config.settings import settings
-from backend.core.logging import avisar_si_faltan_claves, configure_logging
+from backend.core.logging import configure_logging, warn_if_keys_missing
 
 
 def test_logger_emits_structured_output_with_kwargs(monkeypatch, capsys):
@@ -26,9 +26,9 @@ def test_logger_emits_structured_output_with_kwargs(monkeypatch, capsys):
     assert "timestamp" in payload
 
 
-def _con_claves(monkeypatch, **claves: SecretStr | None) -> None:
+def _with_keys(monkeypatch, **keys: SecretStr | None) -> None:
     """Las cinco claves con un valor de prueba, salvo las que se pasan."""
-    for campo in (
+    for field in (
         "guardian_api_key",
         "nyt_api_key",
         "hf_token",
@@ -36,21 +36,21 @@ def _con_claves(monkeypatch, **claves: SecretStr | None) -> None:
         "newsdata_api_key",
     ):
         monkeypatch.setattr(
-            settings, campo, claves.get(campo, SecretStr("clave-de-prueba-259"))
+            settings, field, keys.get(field, SecretStr("clave-de-prueba-259"))
         )
 
 
-def test_el_arranque_avisa_de_las_claves_que_faltan(monkeypatch):
+def test_startup_warns_about_missing_keys(monkeypatch):
     """#259: sin claves el proceso arranca, que es lo que se quería, pero quien
     despliega tiene que verlo en el registro: es lo que hacía visible fallar al
     arrancar. Una vacía cuenta como ausente, que es como llega de un
     `.env.example` copiado tal cual. El valor de una clave nunca sale."""
-    _con_claves(monkeypatch, guardian_api_key=None, nyt_api_key=SecretStr(""))
+    _with_keys(monkeypatch, guardian_api_key=None, nyt_api_key=SecretStr(""))
 
-    with capture_logs() as registro:
-        avisar_si_faltan_claves()
+    with capture_logs() as record:
+        warn_if_keys_missing()
 
-    assert registro == [
+    assert record == [
         {
             "event": "configuracion.claves_sin_configurar",
             "log_level": "warning",
@@ -59,10 +59,10 @@ def test_el_arranque_avisa_de_las_claves_que_faltan(monkeypatch):
     ]
 
 
-def test_con_todas_las_claves_no_avisa(monkeypatch):
-    _con_claves(monkeypatch)
+def test_with_all_keys_it_does_not_warn(monkeypatch):
+    _with_keys(monkeypatch)
 
-    with capture_logs() as registro:
-        avisar_si_faltan_claves()
+    with capture_logs() as record:
+        warn_if_keys_missing()
 
-    assert registro == []
+    assert record == []

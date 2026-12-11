@@ -90,7 +90,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from backend.core.idioma import ESPANOL, INGLES  # noqa: E402
+from backend.core.language import SPANISH, ENGLISH  # noqa: E402
 
 # Los mismos de #232 y #242 (`MUESTRA_TIEMPO` y `CALENTAMIENTO`).
 TITULARES = 100
@@ -113,26 +113,26 @@ class Fila:
 
 
 FILAS = {
-    "lexico-en": Fila("detect_clickbait_lexical", INGLES, ()),
-    "lineal-en": Fila("detect_clickbait_linear", INGLES, ()),
-    "lineal-es": Fila("detect_clickbait_linear", ESPANOL, ()),
-    "dedicada-en": Fila("detect_clickbait", INGLES, CON_PIPELINE),
-    "dedicada-es": Fila("detect_clickbait", ESPANOL, CON_PIPELINE),
-    "tono-en": Fila("analyze_sentiment", INGLES, CON_PIPELINE),
-    "tono-es": Fila("analyze_sentiment", ESPANOL, CON_PIPELINE),
-    "incoherencia-en": Fila("detect_clickbait_incoherence", INGLES, CON_EMBEDDINGS),
-    "analisis-en": Fila(None, INGLES, TODAS),
-    "analisis-es": Fila(None, ESPANOL, TODAS),
+    "lexico-en": Fila("detect_clickbait_lexical", ENGLISH, ()),
+    "lineal-en": Fila("detect_clickbait_linear", ENGLISH, ()),
+    "lineal-es": Fila("detect_clickbait_linear", SPANISH, ()),
+    "dedicada-en": Fila("detect_clickbait", ENGLISH, CON_PIPELINE),
+    "dedicada-es": Fila("detect_clickbait", SPANISH, CON_PIPELINE),
+    "tono-en": Fila("analyze_sentiment", ENGLISH, CON_PIPELINE),
+    "tono-es": Fila("analyze_sentiment", SPANISH, CON_PIPELINE),
+    "incoherencia-en": Fila("detect_clickbait_incoherence", ENGLISH, CON_EMBEDDINGS),
+    "analisis-en": Fila(None, ENGLISH, TODAS),
+    "analisis-es": Fila(None, SPANISH, TODAS),
 }
 
 
 def muestra(ruta: Path) -> None:
     """Los titulares que se miden, sin etiquetas. Se ejecuta en WSL: `evaluation/`
     y los cuerpos de Webis-17 no están en la imagen."""
-    from backend.evaluation.eval_incoherencia import cargar_pares
+    from backend.evaluation.eval_incoherence import load_pairs
     from backend.evaluation.splits import _path, load_split
 
-    cuerpos = {par["id"]: par["content"] for par in cargar_pares()}
+    cuerpos = {par["id"]: par["content"] for par in load_pairs()}
     with _path("webis_dev").open(encoding="utf-8") as fichero:
         filas = [json.loads(linea) for linea in fichero]
     en_ingles = [
@@ -146,7 +146,7 @@ def muestra(ruta: Path) -> None:
     if len(en_ingles) != TITULARES or len(en_espanol) != TITULARES:
         raise SystemExit(f"faltan titulares: {len(en_ingles)} y {len(en_espanol)}")
     ruta.write_text(
-        json.dumps({INGLES: en_ingles, ESPANOL: en_espanol}, ensure_ascii=False),
+        json.dumps({ENGLISH: en_ingles, SPANISH: en_espanol}, ensure_ascii=False),
         encoding="utf-8",
     )
     print(f"{TITULARES} en cada idioma: {ruta}")
@@ -243,7 +243,7 @@ async def medir(nombre: str, ruta_muestra: Path) -> None:
     inicio = time.perf_counter()
     precalentado = None
     if fila.senal is None:
-        precalentado = await orquestador.precalentar()
+        precalentado = await orquestador.preheat()
         if min(precalentado.values()) < 0:
             raise SystemExit(f"el precalentado ha fallado: {precalentado}")
     else:
@@ -262,9 +262,9 @@ async def medir(nombre: str, ruta_muestra: Path) -> None:
 
     ficha = None
     if fila.senal is not None:
-        from backend.integrations.nlp.model_cards import ficha_declarada
+        from backend.integrations.nlp.model_cards import declared_card
 
-        ficha = ficha_declarada(fila.senal, fila.idioma)
+        ficha = declared_card(fila.senal, fila.idioma)
 
     medida = {
         "fila": nombre,

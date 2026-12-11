@@ -17,15 +17,15 @@ import traceback
 
 import structlog
 
-from backend.core.errores import mensaje_publico
-from backend.core.idioma import INGLES
+from backend.core.errors import public_message
+from backend.core.language import ENGLISH
 from backend.core.models import ToolResult
-from backend.integrations.nlp.dependencias import (
-    FaltaDependencia,
-    motivo_si_falta,
-    motivo_si_falta_modelo,
+from backend.integrations.nlp.dependencies import (
+    MissingDependency,
+    reason_if_missing,
+    reason_if_model_missing,
 )
-from backend.integrations.nlp.model_cards import model_id_de
+from backend.integrations.nlp.model_cards import model_id_of
 
 log = structlog.get_logger()
 
@@ -37,7 +37,7 @@ class IncoherenceDetector:
     # los nombres desnudos en su propia organización—, así que la divergencia no
     # rompía nada y podía sobrevivir indefinidamente mientras la divulgación
     # decía una cosa y el código cargaba otra. Es el caso exacto que motiva #116.
-    MODEL = model_id_de("detect_clickbait_incoherence", INGLES)
+    MODEL = model_id_of("detect_clickbait_incoherence", ENGLISH)
 
     # Similitud POR DEBAJO de esto = incoherente = posible clickbait. Ojo al
     # sentido, que es el contrario del habitual y confunde a quien lo lee rápido.
@@ -62,7 +62,7 @@ class IncoherenceDetector:
     # Es el DEFECTO: desde #93 se puede poner otro por configuración, y la
     # ficha publicada lo avisa, porque sus cifras se midieron con éste.
     #
-    # Reproducible: python -m backend.evaluation.eval_incoherencia
+    # Reproducible: python -m backend.evaluation.eval_incoherence
     THRESHOLD = 0.3
 
     # El modelo trunca a 256 tokens haga lo que haga quien le pase el texto, y
@@ -87,14 +87,14 @@ class IncoherenceDetector:
         self.threshold = self.THRESHOLD if threshold is None else threshold
         self._model = None  # Singleton
         # Una carga a la vez: ver `_get_model` (#267).
-        self._carga = threading.Lock()
+        self._load_lock = threading.Lock()
 
     def _get_model(self):
         # Dentro del cargador y no en la puerta de `detect`, por lo mismo que en
         # `local.py`: los tests sustituyen ESTE método, y comprobar antes los
         # secuestraría en cualquier entorno sin el paquete — como el CI.
-        if motivo := motivo_si_falta("sentence_transformers"):
-            raise FaltaDependencia(motivo)
+        if reason := reason_if_missing("sentence_transformers"):
+            raise MissingDependency(reason)
 
         if self._model is not None:
             return self._model
@@ -102,7 +102,7 @@ class IncoherenceDetector:
         # Con el candado, y la comprobación otra vez dentro, por lo mismo que en
         # `local.py` (#267): una llamada que llegue a mitad del precalentado
         # espera a esa carga en vez de repetirla.
-        with self._carga:
+        with self._load_lock:
             if self._model is None:
                 # `sentence-transformers` vive en `requirements-dev.txt`, no en
                 # `requirements.txt`, porque arrastra torch y wheels de CUDA. El CI
@@ -121,8 +121,8 @@ class IncoherenceDetector:
                 except OSError as error:
                     # Lo mismo que en `local.py`: sólo el modelo que no se puede
                     # descargar con la descarga desactivada deja de ser «inesperado».
-                    if motivo := motivo_si_falta_modelo(self.model_id, error):
-                        raise FaltaDependencia(motivo) from error
+                    if reason := reason_if_model_missing(self.model_id, error):
+                        raise MissingDependency(reason) from error
                     raise
         return self._model
 
@@ -136,11 +136,11 @@ class IncoherenceDetector:
         """
         if len(content) <= cls.LEAD_CHARS:
             return content
-        recorte = content[: cls.LEAD_CHARS]
-        fin = recorte.rfind(". ")
+        trim = content[: cls.LEAD_CHARS]
+        end = trim.rfind(". ")
         # Si no hay ningún punto en la segunda mitad, cortar por la frase dejaría
         # un texto ridículamente corto: en ese caso vale más el corte crudo.
-        return recorte[: fin + 1] if fin > cls.LEAD_CHARS // 2 else recorte
+        return trim[: end + 1] if end > cls.LEAD_CHARS // 2 else trim
 
     async def detect(self, headline: str, content: str) -> ToolResult:
         try:
@@ -174,11 +174,11 @@ class IncoherenceDetector:
                     "content": content,
                 }
             )
-        except FaltaDependencia as falta:
+        except MissingDependency as missing:
             # Esta señal NO tiene vía remota: si falta el paquete, no funciona
             # con ningún `nlp_backend`. Su mensaje ya lo explica, así que sale
             # tal cual.
-            return ToolResult.fail(str(falta))
+            return ToolResult.fail(str(missing))
         except Exception as error:
             # Al log el fallo entero; fuera, sólo qué pasó (#89).
             log.warning(
@@ -188,4 +188,4 @@ class IncoherenceDetector:
                 detalle=str(error),
                 traza="".join(traceback.format_exception(error)),
             )
-            return ToolResult.fail(f"La incoherencia {mensaje_publico(error)}.")
+            return ToolResult.fail(f"La incoherencia {public_message(error)}.")

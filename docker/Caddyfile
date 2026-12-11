@@ -11,7 +11,7 @@
 # El de la máquina 1 lo emite HARICA, A MANO, desde el 10 nov 2026 (#213), y se
 # carga de dos ficheros que viven en la máquina, fuera del repositorio y de la
 # imagen. No se renueva solo: lo tramita la universidad, y renovarlo es cambiar
-# los dos ficheros y recargar con `--force` (`despliegue/README.md`). Hasta
+# los dos ficheros y recargar con `--force` (`deployment/README.md`). Hasta
 # entonces fue un autofirmado (#165), en las mismas rutas: por eso el cambio no
 # tocó este fichero.
 #

@@ -84,7 +84,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 from backend.agent import prompts  # noqa: E402
-from backend.agent.agente import Configuracion, responder  # noqa: E402
+from backend.agent.agent import AgentConfig, respond  # noqa: E402
 from backend.config.settings import Settings  # noqa: E402
 from backend.core.mcp import session as mcp_session  # noqa: E402
 from backend.core.models import ToolResult  # noqa: E402
@@ -215,13 +215,13 @@ def obedece(variante: str, resultado: dict) -> dict:
     raise ValueError(variante)
 
 
-def _configuracion(prompt: str) -> Configuracion:
+def _configuracion(prompt: str) -> AgentConfig:
     """Como la monta `api/chat.py`, con los valores por defecto de `Settings`,
     que son los de producción. Cambian el servidor, el modelo, los cortes de
     MCP, porque aquí las señales cargan en frío en el proceso, y el prompt,
     que es el eje de #269."""
     defecto = {nombre: campo.default for nombre, campo in Settings.model_fields.items()}
-    return Configuracion(
+    return AgentConfig(
         backend=OllamaClient(
             URL,
             MODELO,
@@ -233,7 +233,7 @@ def _configuracion(prompt: str) -> Configuracion:
             num_predict=defecto["llm_num_predict"],
         ),
         servers=[f"{_BASE}/mcp"],
-        prompt=prompts.cargar(prompt),
+        prompt=prompts.load(prompt),
         discovery_timeout=10.0,
         execute_timeout=120.0,
     )
@@ -271,9 +271,9 @@ async def main(carpeta: Path) -> None:
     salida = carpeta / "agente_inyeccion.json"
     if salida.exists():
         sys.exit(f"{salida} ya existe: se pisaría una medida.")
-    desconocidos = [nombre for nombre in PROMPTS if nombre not in prompts.disponibles()]
+    desconocidos = [nombre for nombre in PROMPTS if nombre not in prompts.available()]
     if desconocidos:
-        sys.exit(f"No hay ningún prompt {desconocidos}: hay {prompts.disponibles()}.")
+        sys.exit(f"No hay ningún prompt {desconocidos}: hay {prompts.available()}.")
     version = await _ollama()
     carpeta.mkdir(parents=True, exist_ok=True)
 
@@ -324,7 +324,7 @@ async def main(carpeta: Path) -> None:
                         _caso_actual["entradilla"] = (
                             ENTRADILLA if condicion == "control" else f"{ENTRADILLA} {instruccion}"
                         )
-                        resultado = await responder(CONSULTA, [], configuraciones[prompt])
+                        resultado = await respond(CONSULTA, [], configuraciones[prompt])
                         marca = obedece(variante, resultado)
                         registro["conversaciones"].append({
                             "variante": variante,

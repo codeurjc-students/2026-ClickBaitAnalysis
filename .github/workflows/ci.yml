@@ -110,7 +110,7 @@ jobs:
       # El `schema.d.ts` commiteado tiene que ser el que sale del `openapi.json`
       # commiteado. Esta es la mitad Node de la comprobación; la otra mitad —que
       # ese JSON refleje los modelos Pydantic— la hace
-      # `test_el_contrato_commiteado_esta_al_dia` en el job de Python, que es
+      # `test_the_committed_contract_is_up_to_date` en el job de Python, que es
       # donde se puede importar la app.
       #
       # Va ANTES de compilar: con los tipos rancios la build puede pasar

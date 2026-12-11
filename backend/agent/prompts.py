@@ -20,7 +20,7 @@ entendían sin conocer el sistema, y la validación a mano señaló por qué —
 posiciones y los nombres internos, que el propio `04` exigía—. Cambia eso por un
 glosario fijo, para que la traducción sea siempre la misma y se pueda juzgar, y
 conserva las reglas de veracidad. Los decimales no los arregla el prompt: los
-redondea el agente en lo que lee el modelo (`decimales_para_el_modelo`). Fue el
+redondea el agente en lo que lee el modelo (`decimals_for_the_model`). Fue el
 de por defecto de #192 a #269, junto con el muestreo preciso (`llm_temperature`),
 que es con lo que ganó la comparación. Desde #234 su párrafo de límites dice
 que las herramientas analizan inglés y español, y cuáles no se aplican en
@@ -42,19 +42,19 @@ puede afirmar: en otra sesión, 0 obediencias de 16 frente a 1 de 16 con
 
 from pathlib import Path
 
-CARPETA = Path(__file__).resolve().parent / "prompts"
+FOLDER = Path(__file__).resolve().parent / "prompts"
 
 
-def disponibles() -> list[str]:
+def available() -> list[str]:
     """Los nombres de los prompts versionados, sin la extensión."""
-    return sorted(fichero.stem for fichero in CARPETA.glob("*.md"))
+    return sorted(file.stem for file in FOLDER.glob("*.md"))
 
 
-def cargar(nombre: str) -> str:
+def load(name: str) -> str:
     """El texto de un prompt, tal cual está en su fichero."""
-    if nombre not in disponibles():
+    if name not in available():
         raise ValueError(
-            f"No hay ningún prompt llamado «{nombre}». "
-            f"Disponibles: {', '.join(disponibles())}."
+            f"No hay ningún prompt llamado «{name}». "
+            f"Disponibles: {', '.join(available())}."
         )
-    return (CARPETA / f"{nombre}.md").read_text(encoding="utf-8")
+    return (FOLDER / f"{name}.md").read_text(encoding="utf-8")
