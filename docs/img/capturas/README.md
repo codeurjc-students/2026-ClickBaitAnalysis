@@ -17,16 +17,16 @@ Sitio: https://gongarcia.tfg.etsii.urjc.es. Ventana: 1280×800 píxeles CSS a es
 
 | Fichero | Qué enseña | Píxeles | Tamaño |
 |---|---|---|---|
-| [`01-formulario.png`](01-formulario.png) | La pantalla de análisis (`/analizar`) antes de analizar: el formulario y los cuatro titulares de ejemplo. | 2560×1600 | 102 KB |
+| [`01-formulario.png`](01-formulario.png) | La pantalla de análisis (`/analyze`) antes de analizar: el formulario y los cuatro titulares de ejemplo. | 2560×1600 | 102 KB |
 | [`02-clickbait.png`](02-clickbait.png) | El resultado del ejemplo «clickbait claro», tal como se abre: lo que cabe sin desplazar. Veredicto: «Clickbait de forma». | 2560×1600 | 212 KB |
 | [`03-clickbait-entero.png`](03-clickbait-entero.png) | El mismo resultado, la página entera, con todas las tarjetas de señal abiertas. | 2560×2960 | 344 KB |
 | [`04-ambiguo-entero.png`](04-ambiguo-entero.png) | El resultado del ejemplo «caso ambiguo», la página entera, con todas las tarjetas abiertas. Veredicto: «Ambiguo». | 2560×3000 | 329 KB |
 | [`05-espanol-entero.png`](05-espanol-entero.png) | El resultado del ejemplo «en español», la página entera, con todas las tarjetas abiertas. Veredicto: «Clickbait de forma». | 2560×2892 | 328 KB |
 | [`06-salud.png`](06-salud.png) | El indicador de salud de la cabecera, desplegado: las APIs externas que se sondean y su estado. | 2560×1600 | 243 KB |
-| [`07-historial.png`](07-historial.png) | El historial (`/historial`): las entradas más recientes, de análisis y de ejecuciones sueltas. | 2560×1600 | 221 KB |
-| [`08-sistema.png`](08-sistema.png) | Sistema (`/sistema`): el servidor MCP conectado y el principio del catálogo de herramientas. | 2560×1600 | 166 KB |
+| [`07-historial.png`](07-historial.png) | El historial (`/history`): las entradas más recientes, de análisis y de ejecuciones sueltas. | 2560×1600 | 221 KB |
+| [`08-sistema.png`](08-sistema.png) | Sistema (`/system`): el servidor MCP conectado y el principio del catálogo de herramientas. | 2560×1600 | 166 KB |
 | [`09-sistema-ejecucion.png`](09-sistema-ejecucion.png) | Una ejecución suelta desde Sistema: `analyze_sentiment` con «10 Amazing Things You Won't Believe», el formulario que sale de su esquema y la respuesta. | 2560×1600 | 157 KB |
-| [`10-asistente-apagado.png`](10-asistente-apagado.png) | El asistente (`/asistente`) sin el modelo en marcha (sin sesión de GPU): explica por qué no se puede usar, en vez de ofrecer un chat que fallaría. | 2560×1600 | 99 KB |
+| [`10-asistente-apagado.png`](10-asistente-apagado.png) | El asistente (`/assistant`) sin el modelo en marcha (sin sesión de GPU): explica por qué no se puede usar, en vez de ofrecer un chat que fallaría. | 2560×1600 | 99 KB |
 
 Cada ejecución deja en producción tres análisis y una ejecución suelta, que quedan en el historial. De una ejecución a otra cambian, aunque el código sea el mismo, las horas, el estado de las APIs externas y lo que haya en el historial.
 

@@ -8,8 +8,8 @@ compose), #165 y #213 (el certificado), #181 (el túnel y `gpu-sesion`) y #193
 
 | Fichero | Dónde se instala | Qué es |
 |---|---|---|
-| `maquina1/70-tunel.conf` | `/etc/ssh/sshd_config.d/` de la máquina 1 | Lo único que puede hacer el usuario `tunel`: escuchar en `172.17.0.1:11434` |
-| `maquina2/gpu-sesion` | `~/bin/` de la máquina 2 | Levanta Ollama bajo demanda, abre el túnel y lo suelta todo al salir, con una duración máxima |
+| `machine1/70-tunel.conf` | `/etc/ssh/sshd_config.d/` de la máquina 1 | Lo único que puede hacer el usuario `tunel`: escuchar en `172.17.0.1:11434` |
+| `machine2/gpu-sesion` | `~/bin/` de la máquina 2 | Levanta Ollama bajo demanda, abre el túnel y lo suelta todo al salir, con una duración máxima |
 
 Las dos máquinas: la **1** es la de la aplicación (`gongarcia.tfg.etsii.urjc.es`,
 con `sudo`) y la **2** la de la GPU (`gserver2.tfg.etsii.urjc.es`, compartida y

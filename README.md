@@ -39,4 +39,4 @@ Ordenada como la memoria del TFG, que copia de aquí sus secciones:
 | [Diario](docs/diario.md) | La historia del desarrollo, issue a issue | Todo |
 
 Para operar las máquinas de la universidad (desplegar, encender el asistente y
-apagarlo), [`despliegue/README.md`](despliegue/README.md).
+apagarlo), [`deployment/README.md`](deployment/README.md).

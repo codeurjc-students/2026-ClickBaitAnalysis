@@ -4,8 +4,8 @@ El guion para enseñar el sistema en directo en la defensa, sobre la versión
 congelada el 21 de noviembre de 2026 (`79f029e`): qué se comprueba antes, qué se enseña y en
 qué orden, y qué se hace si algo falla. Los comandos de las máquinas no se
 repiten aquí: están en
-[«El día a día»](../despliegue/README.md#el-día-a-día-desplegar-encender-el-asistente-y-apagarlo)
-de `despliegue/README.md`. El porqué de cada decisión está en el
+[«El día a día»](../deployment/README.md#el-día-a-día-desplegar-encender-el-asistente-y-apagarlo)
+de `deployment/README.md`. El porqué de cada decisión está en el
 [diario](diario.md), en la sección de #214.
 
 **Lo que falta**, y a qué espera:
@@ -330,8 +330,8 @@ La grabación es la toma 2 de tres, del 13 de noviembre de 2026, con
 en #265 antes de grabar.
 
 - **Se enciende** desde WSL, con el comando de
-  [«Máquina 1: el asistente con respuestas grabadas»](../despliegue/README.md#máquina-1-el-asistente-con-respuestas-grabadas)
-  de `despliegue/README.md`. Recrea sólo la API, y mientras arranca tampoco
+  [«Máquina 1: el asistente con respuestas grabadas»](../deployment/README.md#máquina-1-el-asistente-con-respuestas-grabadas)
+  de `deployment/README.md`. Recrea sólo la API, y mientras arranca tampoco
   responde el análisis: en la máquina 1, el cambio tardó 13 o 14 s, y la
   vuelta, 14 (dos veces, el 13 nov 2026; en la pila local, 19 y 18).
 - **Se calienta como con el modelo**: la conversación del paso 6 entera, y

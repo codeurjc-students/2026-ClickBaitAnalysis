@@ -125,9 +125,9 @@ LLM_MODEL=<un modelo descargado en ese Ollama>
 ```
 
 Sin `LLM_BACKEND`, la pestaña del asistente no aparece, y quien entre en
-`/asistente` lee por qué. El modelo del despliegue y sus medidas están en
+`/assistant` lee por qué. El modelo del despliegue y sus medidas están en
 `backend/integrations/llm/model_card.py`; cómo se enciende en las máquinas de la
-universidad, en [`despliegue/README.md`](../despliegue/README.md).
+universidad, en [`deployment/README.md`](../deployment/README.md).
 
 ### Desde Claude Desktop, con esta copia
 

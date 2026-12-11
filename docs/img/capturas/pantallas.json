@@ -8,7 +8,7 @@
   "capturas": [
     {
       "nombre": "01-formulario",
-      "descripcion": "La pantalla de análisis (`/analizar`) antes de analizar: el formulario y los cuatro titulares de ejemplo.",
+      "descripcion": "La pantalla de análisis (`/analyze`) antes de analizar: el formulario y los cuatro titulares de ejemplo.",
       "ancho": 2560,
       "alto": 1600,
       "bytes": 104205
@@ -50,14 +50,14 @@
     },
     {
       "nombre": "07-historial",
-      "descripcion": "El historial (`/historial`): las entradas más recientes, de análisis y de ejecuciones sueltas.",
+      "descripcion": "El historial (`/history`): las entradas más recientes, de análisis y de ejecuciones sueltas.",
       "ancho": 2560,
       "alto": 1600,
       "bytes": 225960
     },
     {
       "nombre": "08-sistema",
-      "descripcion": "Sistema (`/sistema`): el servidor MCP conectado y el principio del catálogo de herramientas.",
+      "descripcion": "Sistema (`/system`): el servidor MCP conectado y el principio del catálogo de herramientas.",
       "ancho": 2560,
       "alto": 1600,
       "bytes": 169891
@@ -71,7 +71,7 @@
     },
     {
       "nombre": "10-asistente-apagado",
-      "descripcion": "El asistente (`/asistente`) sin el modelo en marcha (sin sesión de GPU): explica por qué no se puede usar, en vez de ofrecer un chat que fallaría.",
+      "descripcion": "El asistente (`/assistant`) sin el modelo en marcha (sin sesión de GPU): explica por qué no se puede usar, en vez de ofrecer un chat que fallaría.",
       "ancho": 2560,
       "alto": 1600,
       "bytes": 101435
