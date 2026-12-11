@@ -26,17 +26,17 @@
     }
 
     <ul class="servidores">
-      @for (servidor of data.servers; track servidor.url) {
-        <li class="servidor" [attr.data-estado]="servidor.status">
-          <p class="servidor__nombre">{{ servidor.name ?? 'sin nombre' }}</p>
+      @for (server of data.servers; track server.url) {
+        <li class="servidor" [attr.data-estado]="server.status">
+          <p class="servidor__nombre">{{ server.name ?? 'sin nombre' }}</p>
           <p class="servidor__estado">
-            {{ servidor.status === 'ok' ? 'conectado' : 'no responde' }} ·
-            {{ servidor.tool_count }} herramientas
+            {{ server.status === 'ok' ? 'conectado' : 'no responde' }} ·
+            {{ server.tool_count }} herramientas
           </p>
           <!-- El transporte se lee en la URL: hoy todos son HTTP streamable. -->
-          <p class="servidor__url"><code>{{ servidor.url }}</code></p>
-          @if (servidor.detail) {
-            <p class="motivo">{{ servidor.detail }}</p>
+          <p class="servidor__url"><code>{{ server.url }}</code></p>
+          @if (server.detail) {
+            <p class="motivo">{{ server.detail }}</p>
           }
         </li>
       }
@@ -175,10 +175,10 @@
           <h4>Límites</h4>
           <ul class="ficha__limites">
             @for (
-              limite of limitsOf(key, card.limitations);
+              limitation of limitsOf(key, card.limitations);
               track $index
             ) {
-              <li>{{ limite }}</li>
+              <li>{{ limitation }}</li>
             }
           </ul>
 

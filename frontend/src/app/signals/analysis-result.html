@@ -4,9 +4,9 @@
   <app-highlighted-headline [headline]="analysis().headline" [cues]="cues()" [language]="language()" />
 
   <ul class="dimensiones">
-    @for (porDimension of analysis().dimensions; track porDimension.dimension) {
+    @for (item of analysis().dimensions; track item.dimension) {
       <li>
-        {{ dimension(porDimension.dimension) }}: {{ summary(porDimension) }}
+        {{ dimension(item.dimension) }}: {{ summary(item) }}
       </li>
     }
   </ul>

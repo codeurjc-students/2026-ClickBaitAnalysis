@@ -77,32 +77,32 @@
                    interrumpir. -->
               <ol class="traza" aria-live="polite" aria-label="Lo que ha consultado el asistente">
                 @for (step of job.steps; track $index) {
-                  @let visto = view(step);
-                  @if (visto.tool === null) {
-                    @if (visto.requested.length) {
+                  @let shown = view(step);
+                  @if (shown.tool === null) {
+                    @if (shown.requested.length) {
                       <li class="paso paso--modelo">
-                        Consulta <code>{{ visto.requested.join(' · ') }}</code>
+                        Consulta <code>{{ shown.requested.join(' · ') }}</code>
                       </li>
                     }
                   } @else {
                     <li class="paso">
-                      @if (visto.error; as motivo) {
+                      @if (shown.error; as reason) {
                         <p class="paso__error">
-                          <code>{{ visto.tool }}</code> falló: {{ motivo }}
+                          <code>{{ shown.tool }}</code> falló: {{ reason }}
                         </p>
-                      } @else if (visto.signal; as signal) {
+                      } @else if (shown.signal; as signal) {
                         <app-signal-card [signal]="signal" />
-                      } @else if (visto.analysis; as analysis) {
+                      } @else if (shown.analysis; as analysis) {
                         <app-analysis-result [analysis]="analysis" />
-                      } @else if (visto.news; as news) {
-                        <p class="paso__titulo"><code>{{ visto.tool }}</code></p>
+                      } @else if (shown.news; as news) {
+                        <p class="paso__titulo"><code>{{ shown.tool }}</code></p>
                         <ul class="noticias">
-                          @for (noticia of news; track $index) {
+                          @for (item of news; track $index) {
                             <li>
                               <!-- Cada titular, en el idioma que dijo su fuente (#263);
                                    `lang=""` si no lo dijo: «desconocido», no el
                                    castellano de la página. -->
-                              @if (noticia.url) {
+                              @if (item.url) {
                                 <!-- En otra pestaña, para no perder la conversación, y
                                      dicho al lector de pantalla: con la vista se nota el
                                      salto, de oído sólo empieza una página nueva y «Atrás»
@@ -110,24 +110,24 @@
                                      titular, para que no lo lea en otro idioma.
                                      `noreferrer`: el medio no recibe la cabecera `Referer`,
                                      ni siquiera el dominio de esta aplicación (#260). -->
-                                <a [href]="noticia.url" rel="noopener noreferrer" target="_blank">
-                                  <span [attr.lang]="noticia.language">{{ noticia.title }}</span>
+                                <a [href]="item.url" rel="noopener noreferrer" target="_blank">
+                                  <span [attr.lang]="item.language">{{ item.title }}</span>
                                   <span class="solo-lector"> (se abre en una pestaña nueva)</span>
                                 </a>
                               } @else {
-                                <span [attr.lang]="noticia.language">{{ noticia.title }}</span>
+                                <span [attr.lang]="item.language">{{ item.title }}</span>
                               }
-                              @if (noticia.date) {
+                              @if (item.date) {
                                 <!-- El espacio, dentro: Angular quita el que queda entre
                                      dos elementos, y la fecha salía pegada al titular. -->
-                                <span class="noticia__fecha"> · {{ noticia.date.slice(0, 10) }}</span>
+                                <span class="noticia__fecha"> · {{ item.date.slice(0, 10) }}</span>
                               }
                             </li>
                           }
                         </ul>
                       } @else {
-                        <p class="paso__titulo"><code>{{ visto.tool }}</code></p>
-                        <pre class="crudo">{{ visto.raw }}</pre>
+                        <p class="paso__titulo"><code>{{ shown.tool }}</code></p>
+                        <pre class="crudo">{{ shown.raw }}</pre>
                       }
                     </li>
                   }
@@ -204,8 +204,8 @@
             <p class="espera" role="status">{{ wait(exchange).phase }}…</p>
           }
 
-          @if (exchange.error; as motivo) {
-            <p class="error" role="alert">{{ motivo }}</p>
+          @if (exchange.error; as reason) {
+            <p class="error" role="alert">{{ reason }}</p>
           }
         </li>
       }
@@ -261,8 +261,8 @@
     <p>{{ information.model_card.task }}</p>
     <p class="sobre__titulo">Límites medidos</p>
     <ul>
-      @for (limite of information.model_card.limitations; track $index) {
-        <li>{{ limite }}</li>
+      @for (limitation of information.model_card.limitations; track $index) {
+        <li>{{ limitation }}</li>
       }
     </ul>
     <p class="sobre__titulo">

@@ -77,13 +77,13 @@
                 inglés y, desde #231, en español; lo guardado antes de #230 no
                 lo dice, y entonces era inglés.
               -->
-              @let legible = feature(cue[0]);
+              @let readable = feature(cue[0]);
               <li>
                 <span
                   class="cue"
-                  [class.cue--patron]="legible.pattern"
-                  [attr.lang]="legible.pattern ? null : (data.language ?? 'en')"
-                  >{{ legible.text }}</span
+                  [class.cue--patron]="readable.pattern"
+                  [attr.lang]="readable.pattern ? null : (data.language ?? 'en')"
+                  >{{ readable.text }}</span
                 >
                 <span
                   class="barra"

@@ -1,9 +1,9 @@
-import type { Pista } from './data';
+import type { Cue } from './data';
 import { toSegments } from './segments';
 
 const HEADLINE = "10 Amazing Things You Won't Believe";
 
-const makeCue = (category: string, cue: string, span: [number, number]): Pista => ({
+const makeCue = (category: string, cue: string, span: [number, number]): Cue => ({
   category,
   cue,
   span,

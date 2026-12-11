@@ -141,8 +141,8 @@ class FakeEvents {
     this.closed = true;
   }
 
-  emit(kind: string, dato: unknown): void {
-    this.listeners.get(kind)?.(new MessageEvent(kind, { data: JSON.stringify(dato) }));
+  emit(kind: string, payload: unknown): void {
+    this.listeners.get(kind)?.(new MessageEvent(kind, { data: JSON.stringify(payload) }));
   }
 }
 

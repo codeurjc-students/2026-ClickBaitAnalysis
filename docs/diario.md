@@ -12420,6 +12420,7 @@ No a mano. Un mapa de nombres escrito a mano —1.906 identificadores de Python,
 - **En Python**, por *tokens*: cada identificador del mapa cambia en todos los sitios a la vez, 13.904 apariciones en 135 ficheros. Antes de aplicar, un comprobador exige que en ninguna función, clase o módulo dos nombres distintos acaben llamándose igual, ni tapen un incorporado. Por eso `vuelta` es `round_number` y no `round`, y `corte` es `cutoff` y no `timeout`, que además dispara la regla `ASYNC109` de ruff.
 - **En TypeScript**, con el servicio de lenguaje del propio compilador, que cambia cada símbolo con sus referencias: 1.102 declaraciones. Las plantillas van aparte, sólo en sus expresiones.
 - **Lo que une un nombre con una cadena se revisó caso a caso**: los marcadores de `.format()`, los nombres de `parametrize` y de `monkeypatch.setattr`, el código de un subproceso escrito en una cadena, `formControlName`, `setInput` y `viewChild`.
+- **Un barrido final, palabra a palabra**, de todos los identificadores de Python, de TypeScript y de las expresiones de las plantillas. Así aparecieron las variables que declaran las plantillas (`@for`, `@let`, `as`), que el servicio de lenguaje no ve. En español quedan las claves de log, dos valores del indicador de salud a los que apunta el CSS (`cargando`, `incomunicado`) y claves de datos de prueba.
 
 Dos cosas que no eran nombres y hubo que mover con ellos:
 

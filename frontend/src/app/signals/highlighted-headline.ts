@@ -1,6 +1,6 @@
 import { Component, computed, input } from '@angular/core';
 
-import type { Pista } from './data';
+import type { Cue } from './data';
 import { toSegments } from './segments';
 import { categoryName } from './vocabulary';
 
@@ -18,7 +18,7 @@ import { categoryName } from './vocabulary';
 export class HighlightedHeadline {
   // `input()` da entradas que SON señales: `segments` se recalcula solo.
   readonly headline = input.required<string>();
-  readonly cues = input<Pista[]>([]);
+  readonly cues = input<Cue[]>([]);
   /**
    * El idioma del titular, para su `lang` (#229). Sin valor por defecto: lo
    * decide quien lo pinta, con `headlineLanguage`, y un llamador que lo

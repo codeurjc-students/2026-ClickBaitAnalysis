@@ -1,4 +1,4 @@
-import type { Pista } from './data';
+import type { Cue } from './data';
 
 export interface Segment {
   text: string;
@@ -17,7 +17,7 @@ export interface Segment {
  * dos: hasta la revisión de antes de congelar, cada emoji anterior a una pista
  * corría la marca un carácter, y podía partirlo por la mitad.
  */
-export function toSegments(headline: string, cues: Pista[]): Segment[] {
+export function toSegments(headline: string, cues: Cue[]): Segment[] {
   const characters = Array.from(headline);
   const stretch = (from: number, to?: number) =>
     characters.slice(from, to).join('');

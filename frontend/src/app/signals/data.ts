@@ -27,7 +27,7 @@ import type {
 } from '../api/models';
 
 /** Una marca léxica y dónde aparece en el titular. */
-export type { Cue as Pista };
+export type { Cue };
 
 export type LexicalData = Pick<LexicalOutput, 'score' | 'matches'> & {
   /**

@@ -1,6 +1,6 @@
 import { Component, computed, input } from '@angular/core';
 
-import { asLexical, type Pista } from './data';
+import { asLexical, type Cue } from './data';
 import { headlineLanguage, type SavedAnalysis } from './shapes';
 import { SignalCard } from './signal-card';
 import { HighlightedHeadline } from './highlighted-headline';
@@ -43,7 +43,7 @@ export class AnalysisResult {
    * Vacío si la señal falló o si su `data` no tiene la forma esperada: el
    * titular se pinta entero y sin marcas, que es degradar, no romperse.
    */
-  readonly cues = computed<Pista[]>(() => {
+  readonly cues = computed<Cue[]>(() => {
     const lexical = this.analysis().signals.find(
       (signal) => signal.name === 'detect_clickbait_lexical',
     );
