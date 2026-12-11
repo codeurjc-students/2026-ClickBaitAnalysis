@@ -1,18 +1,18 @@
 <header class="cabecera">
-  <a class="marca" routerLink="/analizar">ClickBait Analysis</a>
+  <a class="marca" routerLink="/analyze">ClickBait Analysis</a>
 
   <nav class="nav">
-    @if (hayAsistente()) {
-      <a routerLink="/asistente" routerLinkActive="activo">Asistente</a>
+    @if (hasAssistant()) {
+      <a routerLink="/assistant" routerLinkActive="activo">Asistente</a>
     }
-    <a routerLink="/analizar" routerLinkActive="activo">Analizar</a>
-    <a routerLink="/historial" routerLinkActive="activo">Historial</a>
-    <a routerLink="/sistema" routerLinkActive="activo">Sistema</a>
+    <a routerLink="/analyze" routerLinkActive="activo">Analizar</a>
+    <a routerLink="/history" routerLinkActive="activo">Historial</a>
+    <a routerLink="/system" routerLinkActive="activo">Sistema</a>
   </nav>
 
   <!-- Fuera del `nav`: no es un destino, es el estado de algo. Meterlo dentro
        lo anunciaría como una pestaña más a quien navegue por landmarks. -->
-  <app-indicador-salud />
+  <app-health-indicator />
 </header>
 
 <main class="contenido">

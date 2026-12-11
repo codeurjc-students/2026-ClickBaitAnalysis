@@ -34,7 +34,7 @@ client = TestClient(app)
 
 
 @pytest.fixture
-def sesion_lenta(monkeypatch):
+def slow_session(monkeypatch):
     """Una sesión MCP que tarda más de la cuenta, sin levantar nada.
 
     Reproduce la forma en que el fallo llega de verdad: el `TimeoutError` sale
@@ -43,48 +43,48 @@ def sesion_lenta(monkeypatch):
     `except TimeoutError` normal no lo capture.
     """
 
-    def instalar(anidamiento: int = 2):
-        async def falso_intentar(url, name, arguments, timeout):
+    def install(nesting: int = 2):
+        async def fake_attempt(url, name, arguments, timeout):
             exc: BaseException = TimeoutError()
-            for _ in range(anidamiento):
+            for _ in range(nesting):
                 exc = ExceptionGroup("unhandled errors in a TaskGroup", [exc])
             raise exc
 
-        monkeypatch.setattr(mcp_tools, "_intentar", falso_intentar)
+        monkeypatch.setattr(mcp_tools, "_attempt", fake_attempt)
 
-    return instalar
+    return install
 
 
 # ----- la traducción a HTTP -----
 
 
-def test_un_timeout_devuelve_504(sesion_lenta):
+def test_a_timeout_returns_504(slow_session):
     """504 y no 500: la petición era correcta, lo que falló fue la espera."""
-    sesion_lenta()
+    slow_session()
 
     response = client.post("/tools/detect_clickbait/execute", json={"arguments": {}})
 
     assert response.status_code == 504
 
 
-def test_el_504_dice_que_puede_seguir_ejecutandose(sesion_lenta):
+def test_the_504_says_it_may_still_be_running(slow_session):
     """El detalle importa porque el trabajo PUEDE haber salido bien: al agotarse
     la espera la herramienta sigue corriendo al otro lado. Decir «el análisis
     falló» sería mentir."""
-    sesion_lenta()
+    slow_session()
 
-    detalle = client.post(
+    detail = client.post(
         "/tools/detect_clickbait/execute", json={"arguments": {}}
     ).json()["detail"]
 
-    assert "detect_clickbait" in detalle
-    assert "ejecutándose" in detalle
+    assert "detect_clickbait" in detail
+    assert "ejecutándose" in detail
 
 
-def test_no_se_confunde_con_una_herramienta_que_falla(sesion_lenta):
+def test_it_is_not_confused_with_a_failing_tool(slow_session):
     """Un timeout NO es un `status: error`. Aquel significa «se ejecutó y falló»
     y sale con 200; éste significa «dejamos de esperar» y sale con 504."""
-    sesion_lenta()
+    slow_session()
 
     response = client.post("/tools/detect_clickbait/execute", json={"arguments": {}})
 
@@ -95,48 +95,48 @@ def test_no_se_confunde_con_una_herramienta_que_falla(sesion_lenta):
 # ----- el desenvuelto del ExceptionGroup -----
 
 
-@pytest.mark.parametrize("capas", [0, 1, 2, 3])
-def test_se_reconoce_a_cualquier_profundidad(sesion_lenta, capas):
+@pytest.mark.parametrize("layers", [0, 1, 2, 3])
+def test_it_is_recognized_at_any_depth(slow_session, layers):
     """`except*` compara por tipo a cualquier nivel del árbol, así que da igual
     cuántos task groups anidados ponga la librería. Hoy son dos; el test fija que
     seguirá funcionando si mañana son tres — o ninguno."""
-    sesion_lenta(anidamiento=capas)
+    slow_session(nesting=layers)
 
     with pytest.raises(ToolTimeout):
         asyncio.run(execute_tool("detect_clickbait", {}))
 
 
-@pytest.mark.parametrize("capas", [0, 2])
-def test_un_timeout_de_httpx_tambien_es_un_timeout(monkeypatch, capas):
+@pytest.mark.parametrize("layers", [0, 2])
+def test_an_httpx_timeout_is_also_a_timeout(monkeypatch, layers):
     """El corte de httpx mide inactividad entre bytes: salta con un servidor que
-    acepta la conexión y deja de enviar (ver `_intentar`). Es un timeout como el
+    acepta la conexión y deja de enviar (ver `_attempt`). Es un timeout como el
     de `asyncio`, y la herramienta puede haber terminado igual, así que es un
     504. Hasta #292 salía como un 500: `httpx.TimeoutException` no hereda de
     `TimeoutError`, y con R1.8 habría caído en «el servidor no responde»,
     porque sí hereda de `httpx.TransportError`."""
 
-    async def httpx_se_cansa(url, name, arguments, timeout):
+    async def httpx_gives_up(url, name, arguments, timeout):
         exc: BaseException = httpx.ReadTimeout("sin datos")
-        for _ in range(capas):
+        for _ in range(layers):
             exc = ExceptionGroup("unhandled errors in a TaskGroup", [exc])
         raise exc
 
-    monkeypatch.setattr(mcp_tools, "_intentar", httpx_se_cansa)
+    monkeypatch.setattr(mcp_tools, "_attempt", httpx_gives_up)
 
     with pytest.raises(ToolTimeout):
         asyncio.run(execute_tool("detect_clickbait", {}))
 
 
-def test_otros_fallos_siguen_su_camino(monkeypatch):
+def test_other_failures_follow_their_own_path(monkeypatch):
     """El desenvuelto no puede tragarse cualquier cosa: un fallo que no sea de
     tiempo tiene que seguir subiendo tal cual."""
 
-    async def revienta(url, name, arguments, timeout):
+    async def blows_up(url, name, arguments, timeout):
         raise ExceptionGroup(
             "unhandled errors in a TaskGroup", [ValueError("otra cosa")]
         )
 
-    monkeypatch.setattr(mcp_tools, "_intentar", revienta)
+    monkeypatch.setattr(mcp_tools, "_attempt", blows_up)
 
     with pytest.raises(BaseExceptionGroup):
         asyncio.run(execute_tool("detect_clickbait", {}))
@@ -145,24 +145,24 @@ def test_otros_fallos_siguen_su_camino(monkeypatch):
 # ----- que no se rompió lo de antes -----
 
 
-def test_las_otras_categorias_no_cambian(monkeypatch):
+def test_the_other_categories_do_not_change(monkeypatch):
     """404 y 422 seguían funcionando; el 504 se añade, no sustituye.
 
     Hasta la revisión de antes de congelar sólo se comprobaba el 404.
     """
 
-    async def no_existe(name, arguments):
+    async def does_not_exist(name, arguments):
         raise ToolNotFound(name)
 
-    async def no_encaja(name, arguments):
+    async def does_not_fit(name, arguments):
         raise InvalidArguments("headline: 42 is not of type 'string'")
 
-    monkeypatch.setattr(app_mod, "execute_tool", no_existe)
+    monkeypatch.setattr(app_mod, "execute_tool", does_not_exist)
     assert (
         client.post("/tools/inventada/execute", json={"arguments": {}}).status_code
         == 404
     )
-    monkeypatch.setattr(app_mod, "execute_tool", no_encaja)
+    monkeypatch.setattr(app_mod, "execute_tool", does_not_fit)
     assert (
         client.post(
             "/tools/detect_clickbait/execute", json={"arguments": {}}
@@ -171,7 +171,7 @@ def test_las_otras_categorias_no_cambian(monkeypatch):
     )
 
 
-def test_el_contrato_declara_los_cuatro_finales(monkeypatch):
+def test_the_contract_declares_the_four_endings(monkeypatch):
     """Que ocurran no basta: tienen que estar PUBLICADOS (#129).
 
     El cliente de Angular se genera del contrato, así que un código que sólo
@@ -184,10 +184,10 @@ def test_el_contrato_declara_los_cuatro_finales(monkeypatch):
     (El 200 con `status: error` no aparece aquí porque no es un final aparte:
     la petición fue correcta y la respuesta es un `ExecuteResponse` normal.)
     """
-    respuestas = client.get("/openapi.json").json()["paths"]["/tools/{name}/execute"][
+    responses = client.get("/openapi.json").json()["paths"]["/tools/{name}/execute"][
         "post"
     ]["responses"]
 
-    assert {"404", "422", "503", "504"} <= set(respuestas)
-    assert "no responde" in respuestas["503"]["description"]
-    assert "espera" in respuestas["504"]["description"]
+    assert {"404", "422", "503", "504"} <= set(responses)
+    assert "no responde" in responses["503"]["description"]
+    assert "espera" in responses["504"]["description"]

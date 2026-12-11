@@ -3,7 +3,7 @@
 Cómo se levanta el sistema entero con Docker, desde cero, en cualquier máquina.
 Para editar el código está [`desarrollo.md`](desarrollo.md); para operar las
 máquinas de la universidad —desplegar, encender el asistente y apagarlo—,
-[`despliegue/README.md`](../despliegue/README.md).
+[`deployment/README.md`](../deployment/README.md).
 
 ## Qué se levanta
 
@@ -64,7 +64,7 @@ Las listas y los diccionarios se escriben en JSON. **Lo que fija el compose, en
 su `environment`, manda sobre el `.env`**: es lo que define el despliegue, y va
 a la vista en el repositorio. El porqué de cada valor está junto a su campo, en
 `backend/config/settings.py`. Estas tablas las vigila
-`tests/test_documentacion.py`: un ajuste nuevo sin su fila, o la fila de uno que
+`tests/test_documentation.py`: un ajuste nuevo sin su fila, o la fila de uno que
 ya no existe, hace fallar el CI.
 
 **Registro**
@@ -126,7 +126,7 @@ ya no existe, hace fallar el CI.
 | `LLM_KEEP_ALIVE` | `10m` | — | Cuánto sigue el modelo en memoria tras la última petición |
 | `LLM_TIMEOUT` | `300.0` | — | Segundos por llamada al modelo |
 | `LLM_PROMPT` | `06-dato` | — | El prompt de sistema, de los de `backend/agent/prompts/` |
-| `LLM_GRABACION` | `demostracion` | — | Con `grabado`, qué grabación reproduce, de las de `backend/integrations/llm/grabaciones/` |
+| `LLM_RECORDING` | `demostracion` | — | Con `grabado`, qué grabación reproduce, de las de `backend/integrations/llm/recordings/` |
 | `CHAT_QUEUE_SIZE` | `2` | — | Conversaciones en espera; con la cola llena, 503 |
 | `CHAT_JOB_TTL_S` | `900.0` | — | Cuánto se guarda una conversación terminada |
 | `CHAT_MAX_JOBS` | `20` | — | Cuántas como mucho |
@@ -174,7 +174,7 @@ busca en el equipo, en `http://host.docker.internal:11434`, y sin él la pantall
 del asistente explica que está apagado; todo lo demás funciona igual.
 
 En las máquinas de la universidad el modelo corre en otra, con GPU, y llega por
-un túnel que se abre bajo demanda: [`despliegue/README.md`](../despliegue/README.md).
+un túnel que se abre bajo demanda: [`deployment/README.md`](../deployment/README.md).
 En otra máquina, hace falta un Ollama que escuche donde lo alcanza el
 contenedor —la puerta de enlace de Docker, `172.17.0.1`, y no el `127.0.0.1` del
 equipo— y, en el `.env`, `LLM_MODEL` con un modelo que tenga descargado. Esto no
@@ -185,11 +185,11 @@ reproduce lo que escribió el modelo al grabar la conversación de la
 demostración (`docs/demostracion.md`), las herramientas se ejecutan de verdad, y
 la pantalla avisa siempre de que son grabadas. Sólo responde a las preguntas
 grabadas; a cualquier otra, que no está grabada. Se suma
-`compose.grabado.yaml`, que sólo cambia `LLM_BACKEND` de la API, y se recrea la
+`compose.recorded.yaml`, que sólo cambia `LLM_BACKEND` de la API, y se recrea la
 API:
 
 ```bash
-docker compose -f compose.yaml -f compose.local.yaml -f compose.grabado.yaml up -d --wait api
+docker compose -f compose.yaml -f compose.local.yaml -f compose.recorded.yaml up -d --wait api
 ```
 
 Se vuelve a Ollama recreándola sin él:
@@ -198,7 +198,7 @@ Se vuelve a Ollama recreándola sin él:
 docker compose -f compose.yaml -f compose.local.yaml up -d --wait api
 ```
 
-La grabación va dentro de la imagen, en `backend/integrations/llm/grabaciones/`,
+La grabación va dentro de la imagen, en `backend/integrations/llm/recordings/`,
 y la escribe `spikes/grabar_demostracion.py`.
 
 ## Desde Claude Desktop
@@ -292,4 +292,4 @@ Allí se usa `compose.yaml` solo, sin la variante. Sirve
 (#213), que vive en la máquina, en `/etc/clickbait/tls` (`certificado.pem` y
 `clave.pem`), y publica los puertos 80 y 443 a internet. Cómo se despliega, se
 comprueba, se para y se renueva el certificado, en
-[`despliegue/README.md`](../despliegue/README.md).
+[`deployment/README.md`](../deployment/README.md).

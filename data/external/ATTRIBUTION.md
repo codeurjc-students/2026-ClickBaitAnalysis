@@ -27,7 +27,7 @@ truthClass=="clickbait" si no 0, "truthMean": media de anotadores}`.
 - `id` — sin él, cruzar los dos splits obliga a comparar por texto normalizado.
 - `truthJudgments` — los **cinco juicios individuales**, no sólo su media. Es lo
   que permite medir el acuerdo entre anotadores y con él el techo de la tarea
-  (`backend/evaluation/eval_ambiguedad.py`): 34,9 % de unanimidad, F1 0,665 de un
+  (`backend/evaluation/eval_ambiguity.py`): 34,9 % de unanimidad, F1 0,665 de un
   anotador contra el consenso.
 - Se descartan **54 instancias con `postText` vacío** (19 538 → 19 484).
 

@@ -33,7 +33,7 @@ from pydantic import (
     model_validator,
 )
 
-from backend.agent.traza import EstadoFinal, PasoHerramienta, PasoModelo, Turno
+from backend.agent.trace import FinalStatus, ModelStep, ToolStep, Turn
 from backend.analysis.domain import (
     AnalyzeResponse,
     Dimension,
@@ -41,10 +41,10 @@ from backend.analysis.domain import (
     SignalType,
 )
 from backend.config.settings import settings
-from backend.core.idioma import Idioma
-from backend.integrations.llm.base import Disponibilidad
-from backend.integrations.llm.grabado import InfoGrabacion
-from backend.integrations.llm.model_card import FichaLLM
+from backend.core.language import Language
+from backend.integrations.llm.base import Availability
+from backend.integrations.llm.model_card import LLMCard
+from backend.integrations.llm.recorded import RecordingInfo
 
 # --------------------------------------------------------------------------
 # Análisis — POST /analyze
@@ -78,7 +78,7 @@ class AnalyzeResult(BaseModel):
     salida sería escribir dos veces (insertar, leer el id, volcar de nuevo y
     ``UPDATE``): dos escrituras por un campo que el sobre da gratis.
 
-    Precio: un nivel de anidamiento (``respuesta.analysis.signals``). Se paga una
+    Precio: un nivel de anidamiento (``response.analysis.signals``). Se paga una
     vez, en el servicio de Angular.
     """
 
@@ -179,7 +179,7 @@ class ToolModelCard(BaseModel):
     type: SignalType
     dimension: Dimension
     limitations: list[str]
-    language: Idioma = Field(
+    language: Language = Field(
         description=(
             "El idioma de los titulares que analiza este modelo (#230), en BCP 47."
         )
@@ -435,8 +435,8 @@ class HistoryPage(BaseModel):
 # #188, y se quedó corto al llegar el catálogo a 14 sin que nada avisara: un
 # turno con 13 habría dado un 422 al preguntar lo siguiente. Desde #292 lo vigila
 # una prueba contra el catálogo que se sirve (`test_chat.py`).
-NOMBRE_DE_HERRAMIENTA = re.compile(r"[A-Za-z0-9_\-]{1,64}")
-MAX_HERRAMIENTAS_POR_TURNO = 14
+TOOL_NAME = re.compile(r"[A-Za-z0-9_\-]{1,64}")
+MAX_TOOLS_PER_TURN = 14
 
 
 class ChatRequest(BaseModel):
@@ -450,14 +450,14 @@ class ChatRequest(BaseModel):
     message: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
     ] = Field(description="Lo que se le pregunta al asistente.")
-    history: list[Turno] = Field(
+    history: list[Turn] = Field(
         default_factory=list,
         description=(
             "Los turnos anteriores, del más antiguo al más reciente, sólo con su "
             "texto. El rol es `user` o `assistant`: el de sistema lo pone el "
             "servidor, y un cliente no puede colar otro. Los del asistente "
             "pueden llevar en `tools` los nombres de las herramientas que usaron "
-            f"(como mucho {MAX_HERRAMIENTAS_POR_TURNO}), sin sus resultados. "
+            f"(como mucho {MAX_TOOLS_PER_TURN}), sin sus resultados. "
             "Tiene un tope en caracteres, texto y nombres, que da la "
             "configuración; por encima, 422, y hay que quitar los turnos más "
             "antiguos."
@@ -465,34 +465,33 @@ class ChatRequest(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _historial_dentro_de_la_ventana(self) -> "ChatRequest":
+    def _history_within_window(self) -> "ChatRequest":
         """Un historial que desborde la ventana, Ollama lo recorta en SILENCIO
         y el modelo elige mal sin que nada falle (PR #176): se rechaza antes.
 
         Los nombres de las herramientas también llegan al modelo (#192), así
         que cuentan; y son NOMBRES, así que por ahí no entra texto libre."""
-        for turno in self.history:
-            nombres = turno.get("tools") or []
-            if nombres and turno["role"] != "assistant":
+        for turn in self.history:
+            names = turn.get("tools") or []
+            if names and turn["role"] != "assistant":
                 raise ValueError("Sólo los turnos del asistente llevan herramientas.")
-            if len(nombres) > MAX_HERRAMIENTAS_POR_TURNO:
+            if len(names) > MAX_TOOLS_PER_TURN:
                 raise ValueError(
-                    f"Un turno lleva {len(nombres)} herramientas y el tope es "
-                    f"{MAX_HERRAMIENTAS_POR_TURNO}."
+                    f"Un turno lleva {len(names)} herramientas y el tope es "
+                    f"{MAX_TOOLS_PER_TURN}."
                 )
-            if not all(NOMBRE_DE_HERRAMIENTA.fullmatch(nombre) for nombre in nombres):
+            if not all(TOOL_NAME.fullmatch(name) for name in names):
                 raise ValueError(
                     "Una herramienta del historial no tiene forma de nombre."
                 )
-        caracteres = sum(
-            len(turno["content"])
-            + sum(len(nombre) for nombre in turno.get("tools") or [])
-            for turno in self.history
+        characters = sum(
+            len(turn["content"]) + sum(len(name) for name in turn.get("tools") or [])
+            for turn in self.history
         )
-        tope = settings.chat_max_history_chars
-        if caracteres > tope:
+        cap = settings.chat_max_history_chars
+        if characters > cap:
             raise ValueError(
-                f"El historial tiene {caracteres} caracteres y el tope es {tope}: "
+                f"El historial tiene {characters} caracteres y el tope es {cap}: "
                 "quita los turnos más antiguos."
             )
         return self
@@ -521,19 +520,19 @@ class ChatStatus(str, Enum):
 class ChatOutcome(BaseModel):
     """Cómo acabó una conversación, sin los pasos, que van en `ChatJob.steps`.
 
-    `status` distingue cuatro finales (`agent/traza.py`): `answered`,
+    `status` distingue cuatro finales (`agent/trace.py`): `answered`,
     `empty_answer` y `max_rounds` tienen pasos que enseñar aunque no haya texto
     (R6.13); `failed` trae en `detail` una frase que se puede publicar.
     """
 
-    status: EstadoFinal
+    status: FinalStatus
     answer: str
     detail: str | None = None
     rounds: int
     total_s: float
 
 
-class PasoHerramientaPublicado(PasoHerramienta):
+class PublishedToolStep(ToolStep):
     """Una herramienta de la traza, tal como la publica la API.
 
     Es el paso del agente, sin copiarlo, más `signal`: si la herramienta es una
@@ -549,9 +548,7 @@ class PasoHerramientaPublicado(PasoHerramienta):
 # Cada paso es una vuelta del modelo o una herramienta, y `kind` dice cuál: así
 # el cliente generado recibe una unión con discriminante en vez de un objeto
 # libre.
-PasoDeLaTraza = Annotated[
-    PasoModelo | PasoHerramientaPublicado, Field(discriminator="kind")
-]
+TraceStep = Annotated[ModelStep | PublishedToolStep, Field(discriminator="kind")]
 
 
 class LiveRound(BaseModel):
@@ -581,7 +578,7 @@ class ChatJob(BaseModel):
     id: str
     status: ChatStatus
     created_at: datetime
-    steps: list[PasoDeLaTraza]
+    steps: list[TraceStep]
     result: ChatOutcome | None = Field(
         default=None, description="`null` mientras `status` no sea `done`."
     )
@@ -614,9 +611,9 @@ class AgentInfo(BaseModel):
     siempre, sin que haya que abrir la ficha.
     """
 
-    availability: Disponibilidad
-    model_card: FichaLLM
-    recording: InfoGrabacion | None = Field(
+    availability: Availability
+    model_card: LLMCard
+    recording: RecordingInfo | None = Field(
         description=(
             "Si las respuestas del asistente son GRABADAS (#265): de qué modelo, "
             "de qué día y sobre qué commit. `null` si es el modelo respondiendo "

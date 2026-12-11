@@ -71,7 +71,7 @@ ignore = [
 # Los tests importan fixtures y módulos por su efecto de registro.
 #
 # Y ASYNC109 por lo mismo que en `core/mcp/tools.py`: los dobles que sustituyen
-# a `_intentar` COPIAN su firma. Si no la copiaran, monkeypatch instalaría algo
+# a `_attempt` COPIAN su firma. Si no la copiaran, monkeypatch instalaría algo
 # que no encaja y el test fallaría por el andamiaje en vez de por el código.
 "tests/**" = ["F401", "ASYNC109"]
 

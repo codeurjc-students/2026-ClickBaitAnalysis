@@ -45,9 +45,9 @@ sys.path.insert(0, str(RAIZ))
 
 from backend.evaluation.eval_external import load_records  # noqa: E402
 from backend.evaluation.eval_lexical import load_dataset  # noqa: E402
-from backend.evaluation.eval_reentreno import cargar_datos  # noqa: E402
+from backend.evaluation.eval_retraining import load_data  # noqa: E402
 from backend.evaluation.splits import load_split  # noqa: E402
-from backend.evaluation.ta1c_extract import DESTINO_TEASERS  # noqa: E402
+from backend.evaluation.ta1c_extract import TEASERS_DESTINATION  # noqa: E402
 
 WEBIS_TRAIN = "train170331, sin el tuit repetido"
 
@@ -83,7 +83,7 @@ def etiquetas_de_registros(registros: list[dict]) -> list[int]:
 
 
 def leer_ta1c() -> list[dict]:
-    with gzip.open(DESTINO_TEASERS, "rt", encoding="utf-8") as fichero:
+    with gzip.open(TEASERS_DESTINATION, "rt", encoding="utf-8") as fichero:
         return [json.loads(linea) for linea in fichero]
 
 
@@ -103,7 +103,7 @@ def comprobar(descripcion: str, contado: int, esperado: int) -> bool:
 
 
 def main() -> None:
-    datos_del_lineal = cargar_datos()
+    datos_del_lineal = load_data()
     partes = {
         ("Chakraborty", "train"): etiquetas_de(load_split("train")),
         ("Chakraborty", "dev"): etiquetas_de(load_split("dev")),

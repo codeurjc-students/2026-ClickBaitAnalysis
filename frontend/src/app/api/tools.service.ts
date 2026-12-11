@@ -14,7 +14,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import { API } from './base';
-import type { Argumentos, CatalogResult, ExecuteBody, ExecuteResult } from './models';
+import type { Arguments, CatalogResult, ExecuteBody, ExecuteResult } from './models';
 
 @Injectable({ providedIn: 'root' })
 export class ToolsService {
@@ -34,7 +34,7 @@ export class ToolsService {
    * medidos, ver `api/catalog.py`). Es barato para abrir la pantalla y recargar
    * a mano, y caro en bucle.
    */
-  catalogo(): Observable<CatalogResult> {
+  catalog(): Observable<CatalogResult> {
     return this.http.get<CatalogResult>(`${API}/tools`);
   }
 
@@ -57,11 +57,11 @@ export class ToolsService {
    * #113 la herramienta terminó bien a los 151 s con la API ya desistida. Lo
    * que falló es la espera.
    */
-  ejecutar(nombre: string, argumentos: Argumentos): Observable<ExecuteResult> {
-    const cuerpo: ExecuteBody = { arguments: argumentos };
+  execute(name: string, args: Arguments): Observable<ExecuteResult> {
+    const body: ExecuteBody = { arguments: args };
     return this.http.post<ExecuteResult>(
-      `${API}/tools/${encodeURIComponent(nombre)}/execute`,
-      cuerpo,
+      `${API}/tools/${encodeURIComponent(name)}/execute`,
+      body,
     );
   }
 }

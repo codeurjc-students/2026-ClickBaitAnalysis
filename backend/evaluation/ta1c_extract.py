@@ -18,7 +18,7 @@ QUÉ SE GUARDA, Y POR QUÉ
   según el criterio del corpus, que es lo que leyó quien anotó. Es el texto
   CRUDO, no el «preprocesado» que el corpus sugiere (emojis y menciones
   sustituidos por palabras), porque producción recibe titulares crudos y la
-  normalización es cosa de cada señal (``linear.rasgos`` ya quita menciones y
+  normalización es cosa de cada señal (``linear.features`` ya quita menciones y
   enlaces).
 - ``parte`` es el reparto del propio corpus (``train`` 2.100, ``validation`` 700,
   ``test`` 700), no uno nuevo: así las cifras se pueden comparar con las
@@ -39,83 +39,81 @@ import sys
 import tarfile
 from pathlib import Path
 
-_RAIZ = Path(__file__).resolve().parents[2]
+_ROOT = Path(__file__).resolve().parents[2]
 
-DESTINO_TEASERS = _RAIZ / "data" / "external" / "ta1c.jsonl.gz"
-DESTINO_CUERPOS = _RAIZ / "var" / "ta1c" / "ta1c_cuerpos.jsonl.gz"
+TEASERS_DESTINATION = _ROOT / "data" / "external" / "ta1c.jsonl.gz"
+BODIES_DESTINATION = _ROOT / "var" / "ta1c" / "ta1c_cuerpos.jsonl.gz"
 
-PARTES = ("train", "validation", "test")
+PARTS = ("train", "validation", "test")
 # Las dos únicas etiquetas del corpus; otra cosa es un fichero que no es éste.
-ETIQUETAS = {"Clickbait": 1, "No": 0}
+LABELS = {"Clickbait": 1, "No": 0}
 
 
-def _filas(tarball: tarfile.TarFile, parte: str) -> list[dict[str, str]]:
+def _rows(tarball: tarfile.TarFile, part: str) -> list[dict[str, str]]:
     """Las filas del CSV de una parte, leídas sin descomprimir a disco."""
-    fichero = tarball.extractfile(f"TA1C_dataset_{parte}_complete.csv")
-    if fichero is None:
-        raise SystemExit(f"el tarball no trae el CSV de {parte}")
-    texto = io.TextIOWrapper(fichero, encoding="utf-8", newline="")
-    return list(csv.DictReader(texto))
+    file = tarball.extractfile(f"TA1C_dataset_{part}_complete.csv")
+    if file is None:
+        raise SystemExit(f"el tarball no trae el CSV de {part}")
+    text = io.TextIOWrapper(file, encoding="utf-8", newline="")
+    return list(csv.DictReader(text))
 
 
-def extraer(tarball_path: Path) -> dict[str, int]:
+def extract(tarball_path: Path) -> dict[str, int]:
     """Escribe los dos ficheros y devuelve cuántas filas hay de cada parte."""
     # Hay cuerpos de artículo de más de 128 KB, el límite por defecto del módulo.
     csv.field_size_limit(10**8)
-    DESTINO_TEASERS.parent.mkdir(parents=True, exist_ok=True)
-    DESTINO_CUERPOS.parent.mkdir(parents=True, exist_ok=True)
+    TEASERS_DESTINATION.parent.mkdir(parents=True, exist_ok=True)
+    BODIES_DESTINATION.parent.mkdir(parents=True, exist_ok=True)
 
-    recuento = {}
+    tally = {}
     with (
         tarfile.open(tarball_path) as tarball,
-        gzip.open(DESTINO_TEASERS, "wt", encoding="utf-8") as teasers,
-        gzip.open(DESTINO_CUERPOS, "wt", encoding="utf-8") as cuerpos,
+        gzip.open(TEASERS_DESTINATION, "wt", encoding="utf-8") as teasers,
+        gzip.open(BODIES_DESTINATION, "wt", encoding="utf-8") as bodies,
     ):
-        for parte in PARTES:
-            filas = _filas(tarball, parte)
-            for fila in filas:
-                etiquetas = [
-                    fila["Tag Value"],
-                    fila["First Annotator Tag"],
-                    fila["Second Annotator Tag"],
-                    fila["Third Annotator Tag"],
+        for part in PARTS:
+            rows = _rows(tarball, part)
+            for row in rows:
+                labels = [
+                    row["Tag Value"],
+                    row["First Annotator Tag"],
+                    row["Second Annotator Tag"],
+                    row["Third Annotator Tag"],
                 ]
-                desconocidas = set(etiquetas) - set(ETIQUETAS)
-                if desconocidas:
+                unknown = set(labels) - set(LABELS)
+                if unknown:
                     raise SystemExit(
-                        f"etiqueta desconocida {desconocidas} en el tuit {fila['Tweet ID']}"
+                        f"etiqueta desconocida {unknown} en el tuit {row['Tweet ID']}"
                     )
                 teasers.write(
                     json.dumps(
                         {
-                            "id": fila["Tweet ID"],
-                            "parte": parte,
-                            "medio": fila["Media Name"],
-                            "pais": fila["Media Origin"],
-                            "headline": fila["Teaser Text"].strip(),
-                            "label": ETIQUETAS[fila["Tag Value"]],
-                            "anotaciones": [
-                                ETIQUETAS[etiqueta] for etiqueta in etiquetas[1:]
-                            ],
+                            "id": row["Tweet ID"],
+                            "parte": part,
+                            "medio": row["Media Name"],
+                            "pais": row["Media Origin"],
+                            "headline": row["Teaser Text"].strip(),
+                            "label": LABELS[row["Tag Value"]],
+                            "anotaciones": [LABELS[label] for label in labels[1:]],
                         },
                         ensure_ascii=False,
                     )
                     + "\n"
                 )
-                cuerpos.write(
+                bodies.write(
                     json.dumps(
                         {
-                            "id": fila["Tweet ID"],
-                            "titulo": fila["Article Title"],
-                            "subtitulo": fila["Article Subtitle"],
-                            "cuerpo": fila["Article Cleaned Text"],
+                            "id": row["Tweet ID"],
+                            "titulo": row["Article Title"],
+                            "subtitulo": row["Article Subtitle"],
+                            "cuerpo": row["Article Cleaned Text"],
                         },
                         ensure_ascii=False,
                     )
                     + "\n"
                 )
-            recuento[parte] = len(filas)
-    return recuento
+            tally[part] = len(rows)
+    return tally
 
 
 if __name__ == "__main__":
@@ -123,16 +121,16 @@ if __name__ == "__main__":
         print(__doc__.strip().splitlines()[-1].strip())
         raise SystemExit(1)
 
-    origen = Path(sys.argv[1])
-    if not origen.exists():
-        print(f"no encuentro {origen}")
+    source = Path(sys.argv[1])
+    if not source.exists():
+        print(f"no encuentro {source}")
         print(
             "Descárgalo de https://github.com/gmordecki/TA1C "
             "(TA1C_dataset_complete.tar.gz, rama master)"
         )
         raise SystemExit(1)
 
-    for parte, filas in extraer(origen).items():
-        print(f"{parte}: {filas}")
-    for destino in (DESTINO_TEASERS, DESTINO_CUERPOS):
-        print(f"  {destino.stat().st_size / 1e6:8.2f} MB  {destino}")
+    for part, rows in extract(source).items():
+        print(f"{part}: {rows}")
+    for destination in (TEASERS_DESTINATION, BODIES_DESTINATION):
+        print(f"  {destination.stat().st_size / 1e6:8.2f} MB  {destination}")

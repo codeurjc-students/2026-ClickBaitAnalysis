@@ -70,43 +70,43 @@ async def test_log_tool_invocation_logs_failure(monkeypatch, capsys):
 
 
 @pytest.mark.asyncio
-async def test_un_error_imprevisto_no_publica_su_texto():
+async def test_an_unexpected_error_does_not_publish_its_text():
     """R12.7 (#292): lo que lanza una herramienta y no es un `ToolError` es un
     fallo que nadie redactó para publicarse. FastMCP lo envolvería en «Error
     executing tool …: <texto>», y ese texto saldría por `/tools/{name}/execute`
     y llegaría al modelo del agente: un `KeyError` cuenta cómo está hecho el
-    código por dentro (#163). Sale la frase de `mensaje_publico`."""
+    código por dentro (#163). Sale la frase de `public_message`."""
 
     @log_tool_invocation
-    async def herramienta_rota(state: str) -> str:
+    async def broken_tool(state: str) -> str:
         raise KeyError("campo_secreto")
 
-    with capture_logs() as registrado, pytest.raises(ToolError) as fallo:
-        await herramienta_rota(state="CA")
+    with capture_logs() as logged, pytest.raises(ToolError) as failure:
+        await broken_tool(state="CA")
 
-    mensaje = str(fallo.value)
-    assert mensaje.startswith("La herramienta ")
-    assert "no previsto" in mensaje
+    message = str(failure.value)
+    assert message.startswith("La herramienta ")
+    assert "no previsto" in message
     # Un test de una salida pública afirma lo que NO está en ella (#185).
-    assert "campo_secreto" not in mensaje
-    assert "KeyError" not in mensaje
+    assert "campo_secreto" not in message
+    assert "KeyError" not in message
     # Y lo que no se publica se registra: sanear sin registrar ciega la
     # depuración (#89).
-    (fallo_registrado,) = registrado
-    assert "KeyError: 'campo_secreto'" in fallo_registrado["exception"]
+    (logged_failure,) = logged
+    assert "KeyError: 'campo_secreto'" in logged_failure["exception"]
 
 
 @pytest.mark.asyncio
-async def test_un_tool_error_pasa_intacto():
+async def test_a_tool_error_passes_through_intact():
     """Un `ToolError` lo lanza la herramienta a propósito, con una frase ya
     pensada para publicarse (#89): el decorador no la cambia."""
-    deliberado = ToolError("El titular está vacío o no es válido")
+    deliberate = ToolError("El titular está vacío o no es válido")
 
     @log_tool_invocation
-    async def herramienta(state: str) -> str:
-        raise deliberado
+    async def tool(state: str) -> str:
+        raise deliberate
 
-    with capture_logs(), pytest.raises(ToolError) as fallo:
-        await herramienta(state="CA")
+    with capture_logs(), pytest.raises(ToolError) as failure:
+        await tool(state="CA")
 
-    assert fallo.value is deliberado
+    assert failure.value is deliberate

@@ -11,7 +11,7 @@
 # herramientas que los generan los escriben con LF.
 #
 # Y esos dos ficheros se comparan con su versión regenerada —por
-# `test_el_contrato_commiteado_esta_al_dia` y por el job de frontend—, así que
+# `test_the_committed_contract_is_up_to_date` y por el job de frontend—, así que
 # el desajuste no saldría como un detalle de formato: saldría como un diff
 # permanente que NO se arregla regenerando, que es justo lo que el mensaje de
 # error manda hacer. El fallo diría una cosa y la solución sería otra.

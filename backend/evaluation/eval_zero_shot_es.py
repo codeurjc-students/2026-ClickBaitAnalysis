@@ -62,18 +62,18 @@ from pathlib import Path
 
 from sklearn.metrics import precision_recall_fscore_support, roc_auc_score
 
-from backend.evaluation.eval_reentreno import diferencia_con_intervalo
+from backend.evaluation.eval_retraining import difference_with_interval
 from backend.evaluation.splits import load_split
 from backend.integrations.nlp import dedicated, linear
 from backend.integrations.nlp.local import LocalNLPClient
 
-PARTE = "ta1c_validation"
-PARTE_DE_TEST = "ta1c_test"
+PART = "ta1c_validation"
+TEST_PART = "ta1c_test"
 # El listón de la regla: el F1 del lineal en español en TA1C `test` (#231).
-F1_DEL_LINEAL_EN_TEST = 0.674
+LINEAR_F1_ON_TEST = 0.674
 CACHE = Path(__file__).resolve().parents[2] / "var" / "zero_shot_es"
 
-CANDIDATOS = (
+CANDIDATES = (
     "MoritzLaurer/mDeBERTa-v3-base-mnli-xnli",
     "joeddav/xlm-roberta-large-xnli",
     "Recognai/bert-base-spanish-wwm-cased-xnli",
@@ -82,7 +82,7 @@ CANDIDATOS = (
 
 # Lo que se le pregunta al modelo → la etiqueta del contrato, como `labels` en
 # `NLP_MODELS_ES` (#159). Fijadas antes de medir.
-REDACCIONES: dict[str, dict[str, str]] = {
+WORDINGS: dict[str, dict[str, str]] = {
     "palabras": {"clickbait": "clickbait", "noticia": "factual news"},
     "adjetivos": {"sensacionalista": "clickbait", "informativo": "factual news"},
     "frases": {
@@ -91,42 +91,42 @@ REDACCIONES: dict[str, dict[str, str]] = {
     },
 }
 
-PLANTILLAS = {
+TEMPLATES = {
     # La de `transformers` (`ZeroShotClassificationPipeline.preprocess`): la que
     # usa producción hoy. La comprobación de paridad lo confirma.
     "inglesa": "This example is {}.",
     "espanola": "Este titular es {}.",
 }
 
-MUESTRA_PARIDAD = 30
-MUESTRA_TIEMPO = 100
-CALENTAMIENTO = 3
+PARITY_SAMPLE = 30
+TIMING_SAMPLE = 100
+WARMUP = 3
 
 
-def _nombre(modelo: str) -> str:
-    return re.sub(r"[^A-Za-z0-9]+", "_", modelo)
+def _name(model: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "_", model)
 
 
-def _pregunta_del_clickbait(preguntas: dict[str, str]) -> str:
+def _clickbait_question(questions: dict[str, str]) -> str:
     return next(
-        pregunta for pregunta, etiqueta in preguntas.items() if etiqueta == "clickbait"
+        question for question, label in questions.items() if label == "clickbait"
     )
 
 
-def _cargar(cliente: LocalNLPClient, modelo: str):
+def _load(client: LocalNLPClient, model: str):
     """El pipeline de producción para un modelo, comprobando que es de NLI."""
-    inicio = time.perf_counter()
-    pipe = cliente._get_pipeline(dedicated.ZERO_SHOT, modelo)
+    start = time.perf_counter()
+    pipe = client._get_pipeline(dedicated.ZERO_SHOT, model)
     if getattr(pipe, "entailment_id", None) == -1:
-        raise SystemExit(f"{modelo} no es de inferencia (NLI): no sirve como zero-shot")
+        raise SystemExit(f"{model} no es de inferencia (NLI): no sirve como zero-shot")
     print(
-        f"\n== {modelo}: cargado en {time.perf_counter() - inicio:.1f} s, en {pipe.device}",
+        f"\n== {model}: cargado en {time.perf_counter() - start:.1f} s, en {pipe.device}",
         flush=True,
     )
     return pipe
 
 
-def _liberar() -> None:
+def _release() -> None:
     gc.collect()
     import torch
 
@@ -134,187 +134,183 @@ def _liberar() -> None:
         torch.cuda.empty_cache()
 
 
-def probabilidades(
-    pipe, titulares: list[str], preguntas: dict[str, str], plantilla: str
+def probabilities(
+    pipe, headlines: list[str], questions: dict[str, str], template: str
 ) -> list[float]:
     """La probabilidad que el modelo da a la pregunta del clickbait, titular a
     titular. Con dos preguntas, las dos suman 1: votar la más probable es votar
     clickbait por encima de 0,5."""
-    del_clickbait = _pregunta_del_clickbait(preguntas)
-    salidas = pipe(
-        titulares, candidate_labels=list(preguntas), hypothesis_template=plantilla
+    clickbait_one = _clickbait_question(questions)
+    outputs = pipe(
+        headlines, candidate_labels=list(questions), hypothesis_template=template
     )
     return [
-        dict(zip(salida["labels"], salida["scores"], strict=True))[del_clickbait]
-        for salida in salidas
+        dict(zip(output["labels"], output["scores"], strict=True))[clickbait_one]
+        for output in outputs
     ]
 
 
-async def _comprobar_paridad(
-    cliente: LocalNLPClient, pipe, modelo: str, muestra: list[str]
+async def _check_parity(
+    client: LocalNLPClient, pipe, model: str, sample: list[str]
 ) -> None:
     """Con la plantilla de producción, el voto de aquí tiene que ser el de
     `dedicated.detect`, titular a titular. Si no, lo medido no sería la señal."""
-    for preguntas in REDACCIONES.values():
-        aqui = probabilidades(pipe, muestra, preguntas, PLANTILLAS["inglesa"])
-        for titular, probabilidad in zip(muestra, aqui, strict=True):
-            resultado = await dedicated.detect(
-                cliente, titular, modelo, dedicated.ZERO_SHOT, preguntas
+    for questions in WORDINGS.values():
+        here = probabilities(pipe, sample, questions, TEMPLATES["inglesa"])
+        for headline, probability in zip(sample, here, strict=True):
+            result = await dedicated.detect(
+                client, headline, model, dedicated.ZERO_SHOT, questions
             )
-            if not resultado.has_content():
-                raise SystemExit(f"`detect` falló con {modelo}: {resultado.error}")
-            esperada = "clickbait" if probabilidad > 0.5 else "factual news"
-            if resultado.data["label"] != esperada:
+            if not result.has_content():
+                raise SystemExit(f"`detect` falló con {model}: {result.error}")
+            expected = "clickbait" if probability > 0.5 else "factual news"
+            if result.data["label"] != expected:
                 raise SystemExit(
-                    f"PARIDAD ROTA con {modelo}: «{titular}» da {resultado.data['label']} "
-                    f"en `detect` y {esperada} aquí ({probabilidad:.4f})"
+                    f"PARIDAD ROTA con {model}: «{headline}» da {result.data['label']} "
+                    f"en `detect` y {expected} aquí ({probability:.4f})"
                 )
     print(
-        f"  paridad con `dedicated.detect`: {len(muestra)} titulares × {len(REDACCIONES)} redacciones, iguales",
+        f"  paridad con `dedicated.detect`: {len(sample)} titulares × {len(WORDINGS)} redacciones, iguales",
         flush=True,
     )
 
 
-def _leer(ruta: Path, preguntas: dict[str, str], plantilla: str, cuantos: int):
+def _read(path: Path, questions: dict[str, str], template: str, how_many: int):
     """Una combinación ya medida, si lo guardado es de esta misma pregunta."""
-    if not ruta.exists():
+    if not path.exists():
         return None
-    guardado = json.loads(ruta.read_text(encoding="utf-8"))
+    saved = json.loads(path.read_text(encoding="utf-8"))
     if (
-        guardado["preguntas"] != preguntas
-        or guardado["plantilla"] != plantilla
-        or len(guardado["probabilidades"]) != cuantos
+        saved["preguntas"] != questions
+        or saved["plantilla"] != template
+        or len(saved["probabilidades"]) != how_many
     ):
         return None
-    return guardado
+    return saved
 
 
 def validation() -> None:
-    pares = load_split(PARTE)
-    titulares = [titular for titular, _ in pares]
-    etiquetas = [etiqueta for _, etiqueta in pares]
+    pairs = load_split(PART)
+    headlines = [headline for headline, _ in pairs]
+    labels = [label for _, label in pairs]
     CACHE.mkdir(parents=True, exist_ok=True)
-    clickbait = sum(etiquetas)
+    clickbait = sum(labels)
     print(
-        f"== TA1C validation: {len(pares)} titulares, {clickbait} clickbait ({clickbait / len(pares):.1%})",
+        f"== TA1C validation: {len(pairs)} titulares, {clickbait} clickbait ({clickbait / len(pairs):.1%})",
         flush=True,
     )
 
-    resultados = []
-    for modelo in CANDIDATOS:
-        cliente = LocalNLPClient()
+    results = []
+    for model in CANDIDATES:
+        client = LocalNLPClient()
         pipe = None
-        for redaccion, preguntas in REDACCIONES.items():
-            for plantilla, texto_plantilla in PLANTILLAS.items():
-                ruta = CACHE / f"{_nombre(modelo)}__{redaccion}__{plantilla}.json"
-                guardado = _leer(ruta, preguntas, texto_plantilla, len(titulares))
-                if guardado is None:
+        for wording, questions in WORDINGS.items():
+            for template, template_text in TEMPLATES.items():
+                path = CACHE / f"{_name(model)}__{wording}__{template}.json"
+                saved = _read(path, questions, template_text, len(headlines))
+                if saved is None:
                     if pipe is None:
-                        pipe = _cargar(cliente, modelo)
+                        pipe = _load(client, model)
                         asyncio.run(
-                            _comprobar_paridad(
-                                cliente, pipe, modelo, titulares[:MUESTRA_PARIDAD]
+                            _check_parity(
+                                client, pipe, model, headlines[:PARITY_SAMPLE]
                             )
                         )
-                    inicio = time.perf_counter()
-                    medidas = probabilidades(
-                        pipe, titulares, preguntas, texto_plantilla
-                    )
-                    guardado = {
-                        "modelo": modelo,
+                    start = time.perf_counter()
+                    metrics = probabilities(pipe, headlines, questions, template_text)
+                    saved = {
+                        "modelo": model,
                         "revision": getattr(pipe.model.config, "_commit_hash", None),
-                        "redaccion": redaccion,
-                        "preguntas": preguntas,
-                        "plantilla": texto_plantilla,
-                        "nombre_plantilla": plantilla,
+                        "redaccion": wording,
+                        "preguntas": questions,
+                        "plantilla": template_text,
+                        "nombre_plantilla": template,
                         "dispositivo": str(pipe.device),
-                        "segundos": round(time.perf_counter() - inicio, 1),
-                        "probabilidades": medidas,
+                        "segundos": round(time.perf_counter() - start, 1),
+                        "probabilidades": metrics,
                     }
-                    ruta.write_text(
-                        json.dumps(guardado, ensure_ascii=False), encoding="utf-8"
+                    path.write_text(
+                        json.dumps(saved, ensure_ascii=False), encoding="utf-8"
                     )
                     print(
-                        f"  {redaccion} · {plantilla}: {guardado['segundos']} s",
+                        f"  {wording} · {template}: {saved['segundos']} s",
                         flush=True,
                     )
-                resultados.append(guardado)
-        del cliente, pipe
-        _liberar()
+                results.append(saved)
+        del client, pipe
+        _release()
 
-    informe(etiquetas, resultados)
+    report(labels, results)
 
 
-def informe(etiquetas: list[int], resultados: list[dict]) -> None:
-    prevalencia = sum(etiquetas) / len(etiquetas)
+def report(labels: list[int], results: list[dict]) -> None:
+    prevalence = sum(labels) / len(labels)
     print(
-        f"\n== referencia: votar «clickbait» siempre da F1 {2 * prevalencia / (1 + prevalencia):.3f}"
+        f"\n== referencia: votar «clickbait» siempre da F1 {2 * prevalence / (1 + prevalence):.3f}"
     )
 
-    medidas = []
-    for resultado in resultados:
-        votos = [
-            int(probabilidad > 0.5) for probabilidad in resultado["probabilidades"]
-        ]
+    metrics = []
+    for result in results:
+        votes = [int(probability > 0.5) for probability in result["probabilidades"]]
         precision, recall, f1, _ = precision_recall_fscore_support(
-            etiquetas, votos, average="binary", zero_division=0
+            labels, votes, average="binary", zero_division=0
         )
-        medidas.append(
+        metrics.append(
             {
-                "modelo": resultado["modelo"],
-                "revision": resultado["revision"],
-                "redaccion": resultado["redaccion"],
-                "plantilla": resultado["nombre_plantilla"],
-                "votos": votos,
+                "modelo": result["modelo"],
+                "revision": result["revision"],
+                "redaccion": result["redaccion"],
+                "plantilla": result["nombre_plantilla"],
+                "votos": votes,
                 "precision": precision,
                 "recall": recall,
                 "f1": f1,
-                "votan_clickbait": sum(votos) / len(votos),
-                "auc": roc_auc_score(etiquetas, resultado["probabilidades"]),
+                "votan_clickbait": sum(votes) / len(votes),
+                "auc": roc_auc_score(labels, result["probabilidades"]),
             }
         )
-    medidas.sort(key=lambda medida: medida["f1"], reverse=True)
-    mejor = medidas[0]
+    metrics.sort(key=lambda measurement: measurement["f1"], reverse=True)
+    best = metrics[0]
 
     print("\n== las 24 combinaciones, de mayor a menor F1")
     print(
         f"  {'modelo':42} {'redacción':10} {'plantilla':9}    P      R     F1   vota cb   AUC   ΔF1 con la mejor [IC 95 %]"
     )
-    for medida in medidas:
-        if medida is mejor:
-            medida["empata"] = True
-            diferencia = "—"
+    for measurement in metrics:
+        if measurement is best:
+            measurement["empata"] = True
+            difference = "—"
         else:
-            delta, bajo, alto = diferencia_con_intervalo(
-                etiquetas, mejor["votos"], medida["votos"]
+            delta, low, high = difference_with_interval(
+                labels, best["votos"], measurement["votos"]
             )
-            medida["empata"] = bajo <= 0
-            diferencia = f"{-delta:+.3f} [{-alto:+.3f}, {-bajo:+.3f}]" + (
-                " (dentro del ruido)" if medida["empata"] else ""
+            measurement["empata"] = low <= 0
+            difference = f"{-delta:+.3f} [{-high:+.3f}, {-low:+.3f}]" + (
+                " (dentro del ruido)" if measurement["empata"] else ""
             )
         print(
-            f"  {medida['modelo']:42} {medida['redaccion']:10} {medida['plantilla']:9}"
-            f" {medida['precision']:.3f}  {medida['recall']:.3f}  {medida['f1']:.3f}"
-            f"   {medida['votan_clickbait']:6.1%}  {medida['auc']:.3f}   {diferencia}"
+            f"  {measurement['modelo']:42} {measurement['redaccion']:10} {measurement['plantilla']:9}"
+            f" {measurement['precision']:.3f}  {measurement['recall']:.3f}  {measurement['f1']:.3f}"
+            f"   {measurement['votan_clickbait']:6.1%}  {measurement['auc']:.3f}   {difference}"
         )
 
     # La lista va de mayor a menor F1: la primera de cada modelo es su mejor.
-    mejores: dict[str, dict] = {}
-    for medida in medidas:
-        mejores.setdefault(medida["modelo"], medida)
+    best_ones: dict[str, dict] = {}
+    for measurement in metrics:
+        best_ones.setdefault(measurement["modelo"], measurement)
     print("\n== la mejor combinación de cada modelo")
-    for modelo, medida in mejores.items():
+    for model, measurement in best_ones.items():
         print(
-            f"  {modelo:42} {medida['redaccion']:10} {medida['plantilla']:9} F1 {medida['f1']:.3f}"
-            + ("  · empata con la mejor" if medida["empata"] else "")
+            f"  {model:42} {measurement['redaccion']:10} {measurement['plantilla']:9} F1 {measurement['f1']:.3f}"
+            + ("  · empata con la mejor" if measurement["empata"] else "")
         )
 
-    resumen = {
-        "parte": PARTE,
+    summary = {
+        "parte": PART,
         "mejores": {
-            modelo: {
-                clave: medida[clave]
-                for clave in (
+            model: {
+                key: measurement[key]
+                for key in (
                     "revision",
                     "redaccion",
                     "plantilla",
@@ -325,83 +321,81 @@ def informe(etiquetas: list[int], resultados: list[dict]) -> None:
                     "empata",
                 )
             }
-            for modelo, medida in mejores.items()
+            for model, measurement in best_ones.items()
         },
     }
     (CACHE / "validation.json").write_text(
-        json.dumps(resumen, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     print(
         "\n  (El tiempo en CPU y la elección: `CUDA_VISIBLE_DEVICES= … eval_zero_shot_es tiempo`.)"
     )
 
 
-def tiempo() -> None:
+def timing() -> None:
     import torch
 
     if torch.cuda.is_available():
         raise SystemExit(
             "La GPU está a la vista: lánzalo con CUDA_VISIBLE_DEVICES= para medir en CPU, como producción."
         )
-    resumen = json.loads((CACHE / "validation.json").read_text(encoding="utf-8"))
-    titulares = [titular for titular, _ in load_split(PARTE)[:MUESTRA_TIEMPO]]
-    with open("/proc/cpuinfo", encoding="utf-8") as fichero:
-        procesador = next(
-            linea.split(":", 1)[1].strip()
-            for linea in fichero
-            if linea.startswith("model name")
+    summary = json.loads((CACHE / "validation.json").read_text(encoding="utf-8"))
+    headlines = [headline for headline, _ in load_split(PART)[:TIMING_SAMPLE]]
+    with open("/proc/cpuinfo", encoding="utf-8") as file:
+        processor = next(
+            line.split(":", 1)[1].strip()
+            for line in file
+            if line.startswith("model name")
         )
     print(
-        f"== CPU: {procesador}, {torch.get_num_threads()} hilos de torch; {len(titulares)} titulares, uno a uno como en producción",
+        f"== CPU: {processor}, {torch.get_num_threads()} hilos de torch; {len(headlines)} titulares, uno a uno como en producción",
         flush=True,
     )
 
-    medidos = {}
-    for modelo, mejor in resumen["mejores"].items():
-        cliente = LocalNLPClient()
-        inicio = time.perf_counter()
-        pipe = cliente._get_pipeline(dedicated.ZERO_SHOT, modelo)
-        carga = time.perf_counter() - inicio
-        preguntas = list(REDACCIONES[mejor["redaccion"]])
-        plantilla = PLANTILLAS[mejor["plantilla"]]
-        for titular in titulares[:CALENTAMIENTO]:
-            pipe(titular, candidate_labels=preguntas, hypothesis_template=plantilla)
-        segundos = []
-        for titular in titulares:
-            inicio = time.perf_counter()
-            pipe(titular, candidate_labels=preguntas, hypothesis_template=plantilla)
-            segundos.append(time.perf_counter() - inicio)
-        segundos.sort()
-        medidos[modelo] = {
-            "carga_s": round(carga, 1),
-            "mediana_s": statistics.median(segundos),
-            "p95_s": segundos[int(0.95 * len(segundos)) - 1],
+    measured = {}
+    for model, best in summary["mejores"].items():
+        client = LocalNLPClient()
+        start = time.perf_counter()
+        pipe = client._get_pipeline(dedicated.ZERO_SHOT, model)
+        load_time = time.perf_counter() - start
+        questions = list(WORDINGS[best["redaccion"]])
+        template = TEMPLATES[best["plantilla"]]
+        for headline in headlines[:WARMUP]:
+            pipe(headline, candidate_labels=questions, hypothesis_template=template)
+        seconds = []
+        for headline in headlines:
+            start = time.perf_counter()
+            pipe(headline, candidate_labels=questions, hypothesis_template=template)
+            seconds.append(time.perf_counter() - start)
+        seconds.sort()
+        measured[model] = {
+            "carga_s": round(load_time, 1),
+            "mediana_s": statistics.median(seconds),
+            "p95_s": seconds[int(0.95 * len(seconds)) - 1],
             "dispositivo": str(pipe.device),
         }
         print(
-            f"  {modelo:42} carga {carga:5.1f} s · por titular: mediana {medidos[modelo]['mediana_s']:.3f} s, p95 {medidos[modelo]['p95_s']:.3f} s ({pipe.device})",
+            f"  {model:42} carga {load_time:5.1f} s · por titular: mediana {measured[model]['mediana_s']:.3f} s, p95 {measured[model]['p95_s']:.3f} s ({pipe.device})",
             flush=True,
         )
-        del cliente, pipe
-        _liberar()
+        del client, pipe
+        _release()
 
-    empatados = [
-        modelo for modelo, mejor in resumen["mejores"].items() if mejor["empata"]
-    ]
-    elegido = min(empatados, key=lambda modelo: medidos[modelo]["mediana_s"])
-    mejor = resumen["mejores"][elegido]
+    tied = [model for model, best in summary["mejores"].items() if best["empata"]]
+    chosen = min(tied, key=lambda model: measured[model]["mediana_s"])
+    best = summary["mejores"][chosen]
     print(
-        f"\n== ELEGIDA por la regla: {elegido} · {mejor['redaccion']} · plantilla {mejor['plantilla']}"
-        f" (F1 {mejor['f1']:.3f} en validation; {medidos[elegido]['mediana_s']:.3f} s por titular en CPU)"
+        f"\n== ELEGIDA por la regla: {chosen} · {best['redaccion']} · plantilla {best['plantilla']}"
+        f" (F1 {best['f1']:.3f} en validation; {measured[chosen]['mediana_s']:.3f} s por titular en CPU)"
     )
-    print(f"  empatadas con la mejor: {', '.join(empatados)}")
+    print(f"  empatadas con la mejor: {', '.join(tied)}")
     (CACHE / "tiempo.json").write_text(
         json.dumps(
             {
-                "procesador": procesador,
+                "procesador": processor,
                 "hilos": torch.get_num_threads(),
-                "modelos": medidos,
-                "elegido": elegido,
+                "modelos": measured,
+                "elegido": chosen,
             },
             ensure_ascii=False,
             indent=2,
@@ -410,23 +404,23 @@ def tiempo() -> None:
     )
 
 
-def _medida(etiquetas: list[int], votos: list[int], puntuaciones: list[float]) -> dict:
+def _measurement(labels: list[int], votes: list[int], scores: list[float]) -> dict:
     precision, recall, f1, _ = precision_recall_fscore_support(
-        etiquetas, votos, average="binary", zero_division=0
+        labels, votes, average="binary", zero_division=0
     )
     return {
         "precision": precision,
         "recall": recall,
         "f1": f1,
-        "votan_clickbait": sum(votos) / len(votos),
-        "auc": roc_auc_score(etiquetas, puntuaciones),
+        "votan_clickbait": sum(votes) / len(votes),
+        "auc": roc_auc_score(labels, scores),
     }
 
 
-def _linea(nombre: str, medida: dict) -> str:
+def _line(name: str, measurement: dict) -> str:
     return (
-        f"  {nombre:52} P {medida['precision']:.3f} · R {medida['recall']:.3f} · "
-        f"F1 {medida['f1']:.3f} · vota cb {medida['votan_clickbait']:.1%} · AUC {medida['auc']:.3f}"
+        f"  {name:52} P {measurement['precision']:.3f} · R {measurement['recall']:.3f} · "
+        f"F1 {measurement['f1']:.3f} · vota cb {measurement['votan_clickbait']:.1%} · AUC {measurement['auc']:.3f}"
     )
 
 
@@ -437,106 +431,107 @@ def test() -> None:
     `validation.json` (su mejor combinación). Lo medido se guarda en
     `test.json`; con él delante, el modelo no se vuelve a ejecutar.
     """
-    elegido = json.loads((CACHE / "tiempo.json").read_text(encoding="utf-8"))["elegido"]
-    mejor = json.loads((CACHE / "validation.json").read_text(encoding="utf-8"))[
+    chosen = json.loads((CACHE / "tiempo.json").read_text(encoding="utf-8"))["elegido"]
+    best = json.loads((CACHE / "validation.json").read_text(encoding="utf-8"))[
         "mejores"
-    ][elegido]
-    preguntas = REDACCIONES[mejor["redaccion"]]
-    plantilla = PLANTILLAS[mejor["plantilla"]]
-    pares = load_split(PARTE_DE_TEST)
-    titulares = [titular for titular, _ in pares]
-    etiquetas = [etiqueta for _, etiqueta in pares]
+    ][chosen]
+    questions = WORDINGS[best["redaccion"]]
+    template = TEMPLATES[best["plantilla"]]
+    pairs = load_split(TEST_PART)
+    headlines = [headline for headline, _ in pairs]
+    labels = [label for _, label in pairs]
 
-    ruta = CACHE / "test.json"
-    if ruta.exists():
-        guardado = json.loads(ruta.read_text(encoding="utf-8"))
+    path = CACHE / "test.json"
+    if path.exists():
+        saved = json.loads(path.read_text(encoding="utf-8"))
         if (
-            guardado["modelo"] != elegido
-            or guardado["preguntas"] != preguntas
-            or guardado["plantilla"] != plantilla
-            or len(guardado["probabilidades"]) != len(titulares)
+            saved["modelo"] != chosen
+            or saved["preguntas"] != questions
+            or saved["plantilla"] != template
+            or len(saved["probabilidades"]) != len(headlines)
         ):
             raise SystemExit(
-                f"`test` ya se abrió el {guardado['fecha']} con otra elegida "
-                f"({guardado['modelo']} · {guardado['redaccion']}): no se vuelve a abrir."
+                f"`test` ya se abrió el {saved['fecha']} con otra elegida "
+                f"({saved['modelo']} · {saved['redaccion']}): no se vuelve a abrir."
             )
         print(
-            f"== `test` ya se abrió el {guardado['fecha']}: lo guardado, sin volver a ejecutar el modelo"
+            f"== `test` ya se abrió el {saved['fecha']}: lo guardado, sin volver a ejecutar el modelo"
         )
     else:
-        cliente = LocalNLPClient()
-        pipe = _cargar(cliente, elegido)
-        inicio = time.perf_counter()
-        medidas = probabilidades(pipe, titulares, preguntas, plantilla)
-        guardado = {
+        client = LocalNLPClient()
+        pipe = _load(client, chosen)
+        start = time.perf_counter()
+        metrics = probabilities(pipe, headlines, questions, template)
+        saved = {
             "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "modelo": elegido,
+            "modelo": chosen,
             "revision": getattr(pipe.model.config, "_commit_hash", None),
-            "redaccion": mejor["redaccion"],
-            "preguntas": preguntas,
-            "plantilla": plantilla,
+            "redaccion": best["redaccion"],
+            "preguntas": questions,
+            "plantilla": template,
             "dispositivo": str(pipe.device),
-            "segundos": round(time.perf_counter() - inicio, 1),
-            "probabilidades": medidas,
+            "segundos": round(time.perf_counter() - start, 1),
+            "probabilidades": metrics,
         }
-        ruta.write_text(json.dumps(guardado, ensure_ascii=False), encoding="utf-8")
-        del cliente, pipe
-        _liberar()
+        path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+        del client, pipe
+        _release()
 
-    clickbait = sum(etiquetas)
-    prevalencia = clickbait / len(etiquetas)
+    clickbait = sum(labels)
+    prevalence = clickbait / len(labels)
     print(
-        f"== TA1C test: {len(pares)} titulares, {clickbait} clickbait ({prevalencia:.1%}); "
-        f"votar «clickbait» siempre da F1 {2 * prevalencia / (1 + prevalencia):.3f}"
+        f"== TA1C test: {len(pairs)} titulares, {clickbait} clickbait ({prevalence:.1%}); "
+        f"votar «clickbait» siempre da F1 {2 * prevalence / (1 + prevalence):.3f}"
     )
     print(
-        f"  la elegida, abierta el {guardado['fecha']} en {guardado['dispositivo']} "
-        f"({guardado['segundos']} s), revisión {str(guardado['revision'])[:12]}"
+        f"  la elegida, abierta el {saved['fecha']} en {saved['dispositivo']} "
+        f"({saved['segundos']} s), revisión {str(saved['revision'])[:12]}"
     )
 
-    probabilidades_elegida = guardado["probabilidades"]
-    votos_elegida = [int(probabilidad > 0.5) for probabilidad in probabilidades_elegida]
-    elegida = _medida(etiquetas, votos_elegida, probabilidades_elegida)
+    chosen_probabilities = saved["probabilidades"]
+    chosen_votes = [int(probability > 0.5) for probability in chosen_probabilities]
+    chosen_one = _measurement(labels, chosen_votes, chosen_probabilities)
 
     # El listón: el lineal de producción, con los pesos y el umbral del JSON,
     # sobre los mismos titulares. #231 lo midió reentrenando con sklearn, así
     # que aquí se comprueba que el JSON da lo mismo.
-    salidas_lineal = [linear.predict(titular).unwrap() for titular in titulares]
-    votos_lineal = [int(salida["is_clickbait"]) for salida in salidas_lineal]
-    lineal = _medida(
-        etiquetas, votos_lineal, [salida["probability"] for salida in salidas_lineal]
+    linear_outputs = [linear.predict(headline).unwrap() for headline in headlines]
+    linear_votes = [int(output["is_clickbait"]) for output in linear_outputs]
+    linear_metrics = _measurement(
+        labels, linear_votes, [output["probability"] for output in linear_outputs]
     )
 
-    print(_linea(f"{elegido} · {mejor['redaccion']} · {mejor['plantilla']}", elegida))
+    print(_line(f"{chosen} · {best['redaccion']} · {best['plantilla']}", chosen_one))
     print(
-        _linea(
-            f"el lineal de producción (umbral {salidas_lineal[0]['threshold']})", lineal
+        _line(
+            f"el lineal de producción (umbral {linear_outputs[0]['threshold']})",
+            linear_metrics,
         )
     )
-    if round(lineal["f1"], 3) != F1_DEL_LINEAL_EN_TEST:
+    if round(linear_metrics["f1"], 3) != LINEAR_F1_ON_TEST:
         print(
-            f"  ⚠️ el lineal de producción NO reproduce el {F1_DEL_LINEAL_EN_TEST} de #231 "
-            f"({lineal['f1']:.4f}): el listón sigue siendo el publicado"
+            f"  ⚠️ el lineal de producción NO reproduce el {LINEAR_F1_ON_TEST} de #231 "
+            f"({linear_metrics['f1']:.4f}): el listón sigue siendo el publicado"
         )
-    delta, bajo, alto = diferencia_con_intervalo(etiquetas, votos_elegida, votos_lineal)
+    delta, low, high = difference_with_interval(labels, chosen_votes, linear_votes)
     print(
-        f"  F1 de la elegida menos el del lineal: {delta:+.3f} [{bajo:+.3f}, {alto:+.3f}] "
+        f"  F1 de la elegida menos el del lineal: {delta:+.3f} [{low:+.3f}, {high:+.3f}] "
         "(información: la regla pide «al menos igual», sin mirar el ruido)"
     )
-    queda = elegida["f1"] >= F1_DEL_LINEAL_EN_TEST
+    remains = chosen_one["f1"] >= LINEAR_F1_ON_TEST
     print(
-        f"  => {'SE QUEDA' if queda else 'NO se queda'}: F1 {elegida['f1']:.3f} "
-        f"frente al listón {F1_DEL_LINEAL_EN_TEST} del lineal en español (#231)"
+        f"  => {'SE QUEDA' if remains else 'NO se queda'}: F1 {chosen_one['f1']:.3f} "
+        f"frente al listón {LINEAR_F1_ON_TEST} del lineal en español (#231)"
     )
 
 
 def main() -> None:
-    parte = sys.argv[1] if len(sys.argv) > 1 else ""
-    if parte == "validation":
+    part = sys.argv[1] if len(sys.argv) > 1 else ""
+    if part == "validation":
         validation()
-    elif parte == "tiempo":
-        tiempo()
-    elif parte == "test":
+    elif part == "tiempo":
+        timing()
+    elif part == "test":
         test()
     else:
         raise SystemExit(

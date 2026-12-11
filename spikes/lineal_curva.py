@@ -34,12 +34,12 @@ from sklearn.metrics import f1_score
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from backend.evaluation.eval_reentreno import (  # noqa: E402
-    cargar_datos,
-    diferencia_con_intervalo,
-    entrenar,
-    predecir,
-    titulares_y_etiquetas,
+from backend.evaluation.eval_retraining import (  # noqa: E402
+    load_data,
+    difference_with_interval,
+    train,
+    predict,
+    headlines_and_labels,
 )
 from backend.evaluation.splits import load_split  # noqa: E402
 from backend.integrations.nlp import lexical, linear  # noqa: E402
@@ -50,23 +50,23 @@ SEMILLAS = (24, 25, 26)
 # `lexical.TOKEN` lo reconoce como palabra y no choca con ninguna real.
 _HUECO_NUMERO = "zznumerozz"
 
-DATOS = cargar_datos()
+DATOS = load_data()
 CHAK_TRAIN = DATOS["chak_train"]
 WEBIS_TRAIN = DATOS["webis_train"]
 EXTRA = load_split("webis_test")
 EVALUACIONES = {
-    "webis_dev": titulares_y_etiquetas(DATOS["webis_dev"]),
-    "chak_dev": titulares_y_etiquetas(DATOS["chak_dev"]),
+    "webis_dev": headlines_and_labels(DATOS["webis_dev"]),
+    "chak_dev": headlines_and_labels(DATOS["chak_dev"]),
 }
 
 
 def secuencia(titular: str) -> list[str]:
     """Las palabras del titular EN ORDEN, normalizadas como en `linear.rasgos`."""
-    limpio = linear.RETUIT.sub(
-        " ", linear.MENCION.sub(" ", linear.ENLACE.sub(" ", titular))
+    limpio = linear.RETWEET.sub(
+        " ", linear.MENTION.sub(" ", linear.LINK.sub(" ", titular))
     )
     palabras = lexical.TOKEN.findall(
-        linear.NUMERO.sub(f" {_HUECO_NUMERO} ", limpio).lower()
+        linear.NUMBER.sub(f" {_HUECO_NUMERO} ", limpio).lower()
     )
     return ["<number>" if palabra == _HUECO_NUMERO else palabra for palabra in palabras]
 
@@ -75,11 +75,11 @@ def rasgos_con_bigramas(titular: str) -> list[str]:
     """Los rasgos de F3 más cada par de palabras consecutivas."""
     palabras = secuencia(titular)
     pares = [f"{primera} {segunda}" for primera, segunda in pairwise(palabras)]
-    return linear.rasgos(titular) + pares
+    return linear.features(titular) + pares
 
 
 def entrenar_con_bigramas(pares: list[tuple[str, int]]):
-    titulares, etiquetas = titulares_y_etiquetas(pares)
+    titulares, etiquetas = headlines_and_labels(pares)
     vectorizador = TfidfVectorizer(analyzer=rasgos_con_bigramas, min_df=2)
     matriz = vectorizador.fit_transform(titulares)
     return vectorizador, LogisticRegression(max_iter=1000).fit(matriz, etiquetas)
@@ -87,7 +87,7 @@ def entrenar_con_bigramas(pares: list[tuple[str, int]]):
 
 def predicciones(vectorizador, modelo) -> dict[str, list[int]]:
     return {
-        nombre: predecir(vectorizador, modelo, titulares)[0]
+        nombre: predict(vectorizador, modelo, titulares)[0]
         for nombre, (titulares, _) in EVALUACIONES.items()
     }
 
@@ -121,9 +121,9 @@ def _fila_de_la_curva(cuantos: int) -> None:
     con_chak, sin_chak = [], []
     for semilla in semillas:
         muestra = tuits(cuantos, semilla)
-        con_chak.append(f1_por_dev(predicciones(*entrenar(F3, CHAK_TRAIN + muestra))))
+        con_chak.append(f1_por_dev(predicciones(*train(F3, CHAK_TRAIN + muestra))))
         if cuantos:
-            sin_chak.append(f1_por_dev(predicciones(*entrenar(F3, muestra))))
+            sin_chak.append(f1_por_dev(predicciones(*train(F3, muestra))))
     sin_texto = (
         f"{_resumen(sin_chak, 'webis_dev')}   {_resumen(sin_chak, 'chak_dev')}"
         if sin_chak
@@ -155,7 +155,7 @@ def bigramas() -> None:
         ("Chakraborty + todos los tuits", CHAK_TRAIN + WEBIS_TRAIN + EXTRA),
     ):
         print(f"  -- {nombre}")
-        vectorizador_f3, modelo_f3 = entrenar(F3, pares)
+        vectorizador_f3, modelo_f3 = train(F3, pares)
         vectorizador_bi, modelo_bi = entrenar_con_bigramas(pares)
         prediccion_f3 = predicciones(vectorizador_f3, modelo_f3)
         prediccion_bi = predicciones(vectorizador_bi, modelo_bi)
@@ -168,7 +168,7 @@ def bigramas() -> None:
                 f"     {etiqueta:14} rasgos {len(vectorizador.get_feature_names_out()):>6} · "
                 f"F1 webis_dev {medidas['webis_dev']:.3f} · F1 chak_dev {medidas['chak_dev']:.3f}"
             )
-        diferencia, bajo, alto = diferencia_con_intervalo(
+        diferencia, bajo, alto = difference_with_interval(
             etiquetas_webis, prediccion_bi["webis_dev"], prediccion_f3["webis_dev"]
         )
         print(

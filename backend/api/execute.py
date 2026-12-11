@@ -46,36 +46,34 @@ async def execute_tool(name: str, arguments: dict) -> ExecuteResponse:
     ejecutar necesita mucho más margen que descubrir — una señal NLP puede tener
     que cargar su modelo la primera vez.
     """
-    invocacion = await tools.execute_tool(
+    invocation = await tools.execute_tool(
         name,
         arguments,
         servers=settings.mcp_servers,
         timeout=settings.mcp_execute_timeout,
     )
-    return _envolver(invocacion, name, arguments)
+    return _wrap(invocation, name, arguments)
 
 
-def _envolver(
-    invocacion: tools.Invocation, name: str, arguments: dict
-) -> ExecuteResponse:
+def _wrap(invocation: tools.Invocation, name: str, arguments: dict) -> ExecuteResponse:
     """Traduce el resultado neutro al contrato del endpoint.
 
     Los argumentos van también cuando falla, que es cuando más hacen falta para
     entender qué pasó (R9.2, #292).
     """
-    if not invocacion.result.success:
+    if not invocation.result.success:
         return ExecuteResponse(
             tool=name,
-            server=invocacion.server,
+            server=invocation.server,
             status=ExecuteStatus.ERROR,
             arguments=arguments,
-            detail=invocacion.result.error,
+            detail=invocation.result.error,
         )
 
     return ExecuteResponse(
         tool=name,
-        server=invocacion.server,
+        server=invocation.server,
         status=ExecuteStatus.OK,
         arguments=arguments,
-        data=invocacion.result.data,
+        data=invocation.result.data,
     )

@@ -9,7 +9,7 @@ import { HistoryService } from './history.service';
 import type { HistoryResult } from './models';
 
 /** Una página vacía, con la retención que publica el backend. */
-const PAGINA: HistoryResult = {
+const PAGE: HistoryResult = {
   items: [],
   total: 0,
   limit: 20,
@@ -18,63 +18,63 @@ const PAGINA: HistoryResult = {
 };
 
 describe('HistoryService', () => {
-  let servicio: HistoryService;
+  let service: HistoryService;
   let http: HttpTestingController;
 
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
-    servicio = TestBed.inject(HistoryService);
+    service = TestBed.inject(HistoryService);
     http = TestBed.inject(HttpTestingController);
   });
 
   afterEach(() => http.verify());
 
-  it('pide la primera página sin parámetros cuando no hay filtros', () => {
-    servicio.pagina().subscribe();
+  it('requests the first page without parameters when there are no filters', () => {
+    service.page().subscribe();
 
-    const peticion = http.expectOne('/api/history');
-    expect(peticion.request.method).toBe('GET');
-    expect(peticion.request.urlWithParams).toBe('/api/history');
+    const request = http.expectOne('/api/history');
+    expect(request.request.method).toBe('GET');
+    expect(request.request.urlWithParams).toBe('/api/history');
 
-    peticion.flush(PAGINA);
+    request.flush(PAGE);
   });
 
-  it('manda los filtros que tienen valor', () => {
-    servicio.pagina({ kind: 'analysis', verdict: 'deceptive', limit: 50, offset: 20 }).subscribe();
+  it('sends the filters that have a value', () => {
+    service.page({ kind: 'analysis', verdict: 'deceptive', limit: 50, offset: 20 }).subscribe();
 
-    const peticion = http.expectOne(
-      (candidata) => candidata.url === '/api/history',
+    const request = http.expectOne(
+      (candidate) => candidate.url === '/api/history',
     );
-    expect(peticion.request.params.get('kind')).toBe('analysis');
-    expect(peticion.request.params.get('verdict')).toBe('deceptive');
-    expect(peticion.request.params.get('limit')).toBe('50');
-    expect(peticion.request.params.get('offset')).toBe('20');
+    expect(request.request.params.get('kind')).toBe('analysis');
+    expect(request.request.params.get('verdict')).toBe('deceptive');
+    expect(request.request.params.get('limit')).toBe('50');
+    expect(request.request.params.get('offset')).toBe('20');
 
-    peticion.flush(PAGINA);
+    request.flush(PAGE);
   });
 
   // Mandar `verdict=` vacío no es no filtrar: el backend lo tomaría como un
   // filtro por la cadena vacía y devolvería cero entradas.
-  it('un filtro sin valor no viaja', () => {
-    servicio.pagina({ kind: 'tool', verdict: '', tool: null, since: undefined }).subscribe();
+  it('a filter without a value does not travel', () => {
+    service.page({ kind: 'tool', verdict: '', tool: null, since: undefined }).subscribe();
 
-    const peticion = http.expectOne(
-      (candidata) => candidata.url === '/api/history',
+    const request = http.expectOne(
+      (candidate) => candidate.url === '/api/history',
     );
-    expect(peticion.request.urlWithParams).toBe('/api/history?kind=tool');
+    expect(request.request.urlWithParams).toBe('/api/history?kind=tool');
 
-    peticion.flush(PAGINA);
+    request.flush(PAGE);
   });
 
-  it('una entrada se pide por su id', () => {
-    servicio.entrada(42).subscribe();
+  it('an entry is requested by its id', () => {
+    service.entry(42).subscribe();
 
-    const peticion = http.expectOne('/api/history/42');
-    expect(peticion.request.method).toBe('GET');
+    const request = http.expectOne('/api/history/42');
+    expect(request.request.method).toBe('GET');
 
-    peticion.flush({
+    request.flush({
       id: 42,
       created_at: '2026-09-06T09:00:00Z',
       kind: 'analysis',
@@ -92,29 +92,29 @@ describe('HistoryService', () => {
   // El test lo fija porque el día que alguien cambie el codificador el síntoma
   // sería un 422 intermitente, sufrido sólo por quien esté en un huso con
   // desfase distinto de cero.
-  it('codifica el + de una fecha con desfase, que es lo que la salva', () => {
-    servicio.pagina({ since: '2026-09-06T00:00:00+02:00' }).subscribe();
+  it('encodes the + of a date with an offset, which is what saves it', () => {
+    service.page({ since: '2026-09-06T00:00:00+02:00' }).subscribe();
 
-    const peticion = http.expectOne(
-      (candidata) => candidata.url === '/api/history',
+    const request = http.expectOne(
+      (candidate) => candidate.url === '/api/history',
     );
-    expect(peticion.request.urlWithParams).toContain('%2B02:00');
+    expect(request.request.urlWithParams).toContain('%2B02:00');
     // El valor de dentro no se toca: lo codificado es la URL, no el parámetro.
-    expect(peticion.request.params.get('since')).toBe('2026-09-06T00:00:00+02:00');
+    expect(request.request.params.get('since')).toBe('2026-09-06T00:00:00+02:00');
 
-    peticion.flush(PAGINA);
+    request.flush(PAGE);
   });
 
-  it('la forma segura de mandar una fecha es toISOString', () => {
-    const desde = new Date(Date.UTC(2026, 8, 6, 0, 0, 0));
-    servicio.pagina({ since: desde.toISOString() }).subscribe();
+  it('the safe way to send a date is toISOString', () => {
+    const from = new Date(Date.UTC(2026, 8, 6, 0, 0, 0));
+    service.page({ since: from.toISOString() }).subscribe();
 
-    const peticion = http.expectOne(
-      (candidata) => candidata.url === '/api/history',
+    const request = http.expectOne(
+      (candidate) => candidate.url === '/api/history',
     );
-    expect(peticion.request.params.get('since')).toBe('2026-09-06T00:00:00.000Z');
-    expect(peticion.request.urlWithParams).not.toContain('+');
+    expect(request.request.params.get('since')).toBe('2026-09-06T00:00:00.000Z');
+    expect(request.request.urlWithParams).not.toContain('+');
 
-    peticion.flush(PAGINA);
+    request.flush(PAGE);
   });
 });

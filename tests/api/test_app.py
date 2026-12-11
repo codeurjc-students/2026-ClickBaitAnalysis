@@ -22,13 +22,13 @@ from backend.analysis.domain import (
 )
 from backend.api import app as app_mod
 from backend.api.app import app
-from backend.api.export_openapi import DESTINO, contrato
+from backend.api.export_openapi import DESTINATION, contract
 from backend.config.settings import settings
 
 client = TestClient(app)
 
 
-def _respuesta(headline="Un titular", content=None):
+def _response(headline="Un titular", content=None):
     return AnalyzeResponse(
         headline=headline,
         content=content,
@@ -56,87 +56,87 @@ def _respuesta(headline="Un titular", content=None):
 
 
 @pytest.fixture
-def analisis(monkeypatch):
+def analysis(monkeypatch):
     """Sustituye la orquestación y captura con qué se la llamó."""
-    recibido = {}
+    received = {}
 
-    async def falso_analyze(request):
-        recibido["request"] = request
-        return _respuesta(request.headline, request.content)
+    async def fake_analyze(request):
+        received["request"] = request
+        return _response(request.headline, request.content)
 
-    monkeypatch.setattr(app_mod, "analyze", falso_analyze)
-    return recibido
+    monkeypatch.setattr(app_mod, "analyze", fake_analyze)
+    return received
 
 
 # ----- POST /analyze -----
 
 
-def test_analyze_devuelve_la_respuesta_completa(analisis):
+def test_analyze_returns_the_full_response(analysis):
     response = client.post("/analyze", json={"headline": "Un titular"})
 
     assert response.status_code == 200
     # El análisis viaja ENVUELTO desde #133: el sobre lleva el id del historial
     # al lado, así que lo que antes era la raíz ahora cuelga de `analysis`.
-    cuerpo = response.json()["analysis"]
-    assert cuerpo["verdict"] == "stylistic_clickbait"
-    assert cuerpo["signals"][0]["name"] == "detect_clickbait_lexical"
+    body = response.json()["analysis"]
+    assert body["verdict"] == "stylistic_clickbait"
+    assert body["signals"][0]["name"] == "detect_clickbait_lexical"
     # La etiqueta para personas viaja junto al nombre de máquina (#133): sin
     # ella la interfaz mantenía su propio diccionario sin vigilancia.
-    assert cuerpo["signals"][0]["label"] == "Léxico por reglas"
+    assert body["signals"][0]["label"] == "Léxico por reglas"
     # El JSON crudo de la herramienta viaja sin aplanar: alimenta las tarjetas
     # de explicabilidad.
-    assert cuerpo["signals"][0]["data"] == {"score": 2, "is_clickbait": True}
+    assert body["signals"][0]["data"] == {"score": 2, "is_clickbait": True}
 
 
-def test_analyze_pasa_el_cuerpo_a_la_orquestacion(analisis):
+def test_analyze_passes_the_body_to_the_orchestration(analysis):
     client.post("/analyze", json={"headline": "Un titular", "content": "El cuerpo"})
-    assert analisis["request"].content == "El cuerpo"
+    assert analysis["request"].content == "El cuerpo"
 
 
-def test_un_cuerpo_que_solo_dice_none_llega_como_ausencia(analisis):
+def test_a_body_that_only_says_none_arrives_as_absence(analysis):
     """#197, por la fachada REST: la misma `AnalyzeRequest` que usa la
     herramienta, así que se corta en un sitio para las dos."""
     client.post("/analyze", json={"headline": "Un titular", "content": "None"})
-    assert analisis["request"].content is None
+    assert analysis["request"].content is None
 
 
-def test_sin_content_la_peticion_es_valida(analisis):
+def test_without_content_the_request_is_valid(analysis):
     # El cuerpo es opcional: sin él sólo se pierde la dimensión de engaño.
     assert client.post("/analyze", json={"headline": "Un titular"}).status_code == 200
-    assert analisis["request"].content is None
+    assert analysis["request"].content is None
 
 
-@pytest.mark.parametrize("blanco", [" ", "", "\t\n"])
-def test_titular_en_blanco_es_422(blanco, analisis):
+@pytest.mark.parametrize("blank", [" ", "", "\t\n"])
+def test_blank_headline_is_422(blank, analysis):
     # 422 y no un 200 con `no_data`: la petición es inválida, no es que el
     # análisis no haya dado resultado.
-    assert client.post("/analyze", json={"headline": blanco}).status_code == 422
+    assert client.post("/analyze", json={"headline": blank}).status_code == 422
 
 
-def test_falta_el_titular_es_422(analisis):
+def test_missing_headline_is_422(analysis):
     assert client.post("/analyze", json={}).status_code == 422
 
 
-def test_el_titular_llega_normalizado(analisis):
+def test_the_headline_arrives_normalized(analysis):
     client.post("/analyze", json={"headline": "  Un titular  "})
-    assert analisis["request"].headline == "Un titular"
+    assert analysis["request"].headline == "Un titular"
 
 
-def test_el_analisis_llega_con_el_id_de_su_entrada(analisis):
+def test_the_analysis_arrives_with_the_id_of_its_entry(analysis):
     """El id se calculaba desde #102 y se tiraba antes de salir del proceso.
 
     Sin él no había forma de volver a un análisis concreto, aunque estuviera
     guardado entero: `GET /history` sólo sabe devolver páginas con filtros.
     """
-    cuerpo = client.post("/analyze", json={"headline": "Un titular"}).json()
+    body = client.post("/analyze", json={"headline": "Un titular"}).json()
 
-    assert isinstance(cuerpo["id"], int)
+    assert isinstance(body["id"], int)
     # Y el id sirve de verdad: apunta a la entrada que se acaba de escribir.
-    entrada = client.get(f"/history/{cuerpo['id']}").json()
-    assert entrada["headline"] == "Un titular"
+    entry = client.get(f"/history/{body['id']}").json()
+    assert entry["headline"] == "Un titular"
 
 
-def test_si_el_registro_falla_el_analisis_se_devuelve_igual(analisis, monkeypatch):
+def test_if_recording_fails_the_analysis_is_still_returned(analysis, monkeypatch):
     """Ésta es la razón de que `id` sea opcional, y no un detalle de estilo.
 
     `record()` devuelve None cuando no puede guardar, porque perder un análisis
@@ -144,31 +144,31 @@ def test_si_el_registro_falla_el_analisis_se_devuelve_igual(analisis, monkeypatc
     exigiera el id, ese fallo silencioso pasaría a ser un 500.
     """
 
-    async def no_guarda(**kwargs):
+    async def does_not_save(**kwargs):
         return None
 
-    monkeypatch.setattr(app_mod.history, "record", no_guarda)
+    monkeypatch.setattr(app_mod.history, "record", does_not_save)
 
     response = client.post("/analyze", json={"headline": "Un titular"})
 
     assert response.status_code == 200
-    cuerpo = response.json()
-    assert cuerpo["id"] is None
-    assert cuerpo["analysis"]["verdict"] == "stylistic_clickbait"
+    body = response.json()
+    assert body["id"] is None
+    assert body["analysis"]["verdict"] == "stylistic_clickbait"
 
 
 # ----- GET /health -----
 
 
-def test_health_expone_el_estado_agregado(monkeypatch):
-    async def falso_check():
+def test_health_exposes_the_aggregate_status(monkeypatch):
+    async def fake_check():
         return {
             "status": "degraded",
             "timestamp": "2026-08-04T00:00:00+00:00",
             "integrations": {"nyt": {"reachable": False, "error": "boom"}},
         }
 
-    monkeypatch.setattr(app_mod, "check_health", falso_check)
+    monkeypatch.setattr(app_mod, "check_health", fake_check)
 
     response = client.get("/health")
     assert response.status_code == 200
@@ -178,16 +178,16 @@ def test_health_expone_el_estado_agregado(monkeypatch):
 # ----- CORS (R4.7) y OpenAPI (R4.8) -----
 
 
-def test_cors_permite_el_origen_configurado():
-    origen = settings.cors_origins[0]
+def test_cors_allows_the_configured_origin():
+    source = settings.cors_origins[0]
     response = client.options(
         "/analyze",
-        headers={"Origin": origen, "Access-Control-Request-Method": "POST"},
+        headers={"Origin": source, "Access-Control-Request-Method": "POST"},
     )
-    assert response.headers["access-control-allow-origin"] == origen
+    assert response.headers["access-control-allow-origin"] == source
 
 
-def test_cors_rechaza_un_origen_no_declarado():
+def test_cors_rejects_an_undeclared_origin():
     response = client.options(
         "/analyze",
         headers={
@@ -198,10 +198,10 @@ def test_cors_rechaza_un_origen_no_declarado():
     assert "access-control-allow-origin" not in response.headers
 
 
-def test_openapi_documenta_las_rutas_y_el_contrato():
-    esquema = client.get("/openapi.json").json()
+def test_openapi_documents_the_routes_and_the_contract():
+    schema = client.get("/openapi.json").json()
 
-    assert set(esquema["paths"]) == {
+    assert set(schema["paths"]) == {
         "/analyze",
         "/tools",
         "/tools/{name}/execute",
@@ -215,11 +215,11 @@ def test_openapi_documenta_las_rutas_y_el_contrato():
     }
     # Las descripciones de los Field llegan al esquema: son lo que ve quien
     # consume /docs y lo que hereda el cliente TypeScript generado.
-    propiedades = esquema["components"]["schemas"]["SignalResult"]["properties"]
-    assert "herramienta MCP" in propiedades["name"]["description"]
+    properties = schema["components"]["schemas"]["SignalResult"]["properties"]
+    assert "herramienta MCP" in properties["name"]["description"]
 
 
-def test_el_contrato_commiteado_esta_al_dia():
+def test_the_committed_contract_is_up_to_date():
     """`frontend/openapi.json` debe ser el que produce el código de hoy (#126).
 
     De ese fichero se genera el cliente TypeScript, y una copia rancia NO se
@@ -235,7 +235,10 @@ def test_el_contrato_commiteado_esta_al_dia():
     # JSON de 36 kB imprime cientos de líneas de diff que no sirven de nada,
     # porque esto no se arregla editando el fichero sino regenerándolo. Lo útil
     # es la instrucción, no la diferencia.
-    if not DESTINO.exists() or DESTINO.read_text(encoding="utf-8") != contrato():
+    if (
+        not DESTINATION.exists()
+        or DESTINATION.read_text(encoding="utf-8") != contract()
+    ):
         pytest.fail(
             "`frontend/openapi.json` no coincide con el contrato que produce el "
             "código actual. Se arregla regenerando: "
@@ -244,12 +247,12 @@ def test_el_contrato_commiteado_esta_al_dia():
         )
 
 
-def test_ninguna_referencia_del_contrato_queda_colgando():
+def test_no_contract_reference_is_left_dangling():
     """Todo `$ref` del documento apunta a un esquema que existe.
 
     Lo vigila porque #133 empezó a publicar las formas del `data` a mano, y
     Pydantic genera los tipos anidados en un `$defs` LOCAL: copiarlos sin más
-    dejaría `SalidaLexica.matches` apuntando a `#/$defs/Pista`, que en un
+    dejaría `LexicalOutput.matches` apuntando a `#/$defs/Pista`, que en un
     documento OpenAPI no resuelve.
 
     Y el fallo no se vería. `openapi-typescript` no revienta con una referencia
@@ -257,81 +260,81 @@ def test_ninguna_referencia_del_contrato_queda_colgando():
     comprobar nada — que es la forma exacta de fallo que el contrato generado
     existe para evitar.
     """
-    documento = json.loads(contrato())
-    esquemas = documento["components"]["schemas"]
-    prefijo = "#/components/schemas/"
+    document = json.loads(contract())
+    schemas = document["components"]["schemas"]
+    prefix = "#/components/schemas/"
 
-    def referencias(nodo):
-        if isinstance(nodo, dict):
-            for clave, valor in nodo.items():
-                if clave == "$ref":
-                    yield valor
+    def references(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "$ref":
+                    yield value
                 else:
-                    yield from referencias(valor)
-        elif isinstance(nodo, list):
-            for elemento in nodo:
-                yield from referencias(elemento)
+                    yield from references(value)
+        elif isinstance(node, list):
+            for element in node:
+                yield from references(element)
 
-    rotas = [
+    broken = [
         ref
-        for ref in referencias(documento)
-        if not ref.startswith(prefijo) or ref[len(prefijo) :] not in esquemas
+        for ref in references(document)
+        if not ref.startswith(prefix) or ref[len(prefix) :] not in schemas
     ]
-    assert not rotas, f"Referencias que no resuelven: {sorted(set(rotas))}"
+    assert not broken, f"Referencias que no resuelven: {sorted(set(broken))}"
 
 
-def test_las_formas_del_data_se_publican_como_esquemas():
+def test_the_data_shapes_are_published_as_schemas():
     """El `data` sigue sin tipo, pero sus formas conocidas ya no se copian a mano.
 
     Antes de #133 vivían dos veces —`outputs.py` en Python y cuatro interfaces
-    escritas a mano en `datos.ts`— sin ningún vínculo entre ellas.
+    escritas a mano en `data.ts`— sin ningún vínculo entre ellas.
     """
-    esquemas = json.loads(contrato())["components"]["schemas"]
+    schemas = json.loads(contract())["components"]["schemas"]
 
-    for nombre in ("Etiqueta", "SalidaLexica", "SalidaLineal", "SalidaIncoherencia"):
-        assert nombre in esquemas
+    for name in ("Label", "LexicalOutput", "LinearOutput", "IncoherenceOutput"):
+        assert name in schemas
 
     # El umbral viaja con el resultado de la señal híbrida: sin él, `incoherent`
     # es un veredicto que hay que creerse.
-    assert "threshold" in esquemas["SalidaIncoherencia"]["properties"]
+    assert "threshold" in schemas["IncoherenceOutput"]["properties"]
 
 
 # ----- Precalentado (#125) -----
 
 
-def test_por_defecto_no_se_precalienta(monkeypatch):
+def test_by_default_there_is_no_preheating(monkeypatch):
     """El defecto es lo que protege a los otros 193 tests de volverse lentos.
 
     Precalentar cuesta ~102 s medidos. Si el defecto fuera `True`, cada
     `TestClient(app)` de la suite cargaría tres modelos, y eso no se nota como
     un fallo: se nota como que los tests «van lentos» y nadie sabe por qué.
     """
-    llamadas = []
-    monkeypatch.setattr(app_mod, "precalentar", lambda: llamadas.append(1))
+    calls = []
+    monkeypatch.setattr(app_mod, "preheat", lambda: calls.append(1))
 
     assert settings.preheat_models is False
     with TestClient(app):
         pass
-    assert llamadas == []
+    assert calls == []
 
 
-def test_con_el_flag_encendido_se_precalienta_antes_de_servir(monkeypatch, analisis):
+def test_with_the_flag_on_it_preheats_before_serving(monkeypatch, analysis):
     """Y que ocurre DENTRO del lifespan, no en la primera petición.
 
     Es la diferencia entre trasladar la espera a uvicorn —que es el objetivo— y
     dejarla donde estaba.
     """
-    orden = []
+    order = []
 
-    async def falso_precalentar():
-        orden.append("precalienta")
+    async def fake_preheat():
+        order.append("precalienta")
         return {"detect_clickbait_incoherence": 1.23}
 
     monkeypatch.setattr(settings, "preheat_models", True)
-    monkeypatch.setattr(app_mod, "precalentar", falso_precalentar)
+    monkeypatch.setattr(app_mod, "preheat", fake_preheat)
 
-    with TestClient(app) as cliente:
-        orden.append("sirve")
-        cliente.post("/analyze", json={"headline": "Un titular"})
+    with TestClient(app) as client:
+        order.append("sirve")
+        client.post("/analyze", json={"headline": "Un titular"})
 
-    assert orden == ["precalienta", "sirve"]
+    assert order == ["precalienta", "sirve"]

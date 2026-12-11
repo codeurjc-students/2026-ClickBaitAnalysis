@@ -25,9 +25,9 @@
 # precalentado de los modelos y el healthcheck.
 exec 2>&1
 cd "$(dirname "$0")/.." || exit 1
-GRABACION=backend/integrations/llm/grabaciones/demostracion.json
+GRABACION=backend/integrations/llm/recordings/demostracion.json
 BASE="-f compose.yaml -f compose.local.yaml"
-GRABADO="$BASE -f compose.grabado.yaml"
+GRABADO="$BASE -f compose.recorded.yaml"
 
 if [ ! -f "$GRABACION" ]; then
   echo "ABORTADO: falta $GRABACION, y la imagen se construiría sin ella."

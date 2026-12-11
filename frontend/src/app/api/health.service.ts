@@ -40,7 +40,7 @@ export class HealthService {
    * llega que no se pueda hablar con la propia API, que significa otra cosa —
    * el backend no contesta— y hay que enseñarlo distinto.
    */
-  estado(): Observable<HealthResult> {
+  state(): Observable<HealthResult> {
     return this.http.get<HealthResult>(`${API}/health`);
   }
 }

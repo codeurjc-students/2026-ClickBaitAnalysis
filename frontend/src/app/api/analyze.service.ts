@@ -48,7 +48,7 @@ export class AnalyzeService {
    * afirmación sigue sin verificarse aquí, pero ya no es una elección de quien
    * escribió esta línea. Ver `models.ts`.
    */
-  analizar(peticion: AnalyzeRequest): Observable<AnalyzeResult> {
-    return this.http.post<AnalyzeResult>(`${API}/analyze`, peticion);
+  analyze(request: AnalyzeRequest): Observable<AnalyzeResult> {
+    return this.http.post<AnalyzeResult>(`${API}/analyze`, request);
   }
 }

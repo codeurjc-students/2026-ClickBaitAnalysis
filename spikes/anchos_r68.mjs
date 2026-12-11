@@ -23,9 +23,9 @@
 //
 // Dos recorridos:
 //
-// - `rutas` (el de por defecto): `/analizar`, el último análisis del historial
-//   en `/analisis/:id`, `/historial`, `/sistema`, la salud desplegada y
-//   `/asistente` tal como esté. No escribe nada en producción.
+// - `rutas` (el de por defecto): `/analyze`, el último análisis del historial
+//   en `/analysis/:id`, `/history`, `/system`, la salud desplegada y
+//   `/assistant` tal como esté. No escribe nada en producción.
 // - `asistente`: con el asistente disponible (el modelo o las respuestas
 //   grabadas, `compose.grabado.yaml`), hace las tres preguntas del paso 6 de
 //   `docs/demostracion.md` y mide la conversación, con las tarjetas plegadas y
@@ -321,23 +321,23 @@ async function recorrerRutas() {
   for (const medidas of VENTANAS) {
     await ventana(medidas);
     escribir(`== ${medidas.ancho}×${medidas.alto}`);
-    await ir('/analizar', "!!document.querySelector('button[type=submit]')");
-    await medir('/analizar');
+    await ir('/analyze', "!!document.querySelector('button[type=submit]')");
+    await medir('/analyze');
     if (analisis) {
-      await ir(`/analisis/${analisis.id}`, "!!document.querySelector('.veredicto')");
-      await medir(`/analisis/${analisis.id}`);
+      await ir(`/analysis/${analisis.id}`, "!!document.querySelector('.veredicto')");
+      await medir(`/analysis/${analisis.id}`);
     }
-    await ir('/historial', "document.querySelectorAll('tbody tr').length > 0");
-    await medir('/historial');
-    await ir('/sistema', "document.querySelectorAll('.tool').length > 0");
-    await medir('/sistema');
+    await ir('/history', "document.querySelectorAll('tbody tr').length > 0");
+    await medir('/history');
+    await ir('/system', "document.querySelectorAll('.tool').length > 0");
+    await medir('/system');
     await evaluar("document.querySelector('.salud .pastilla').click()");
     await hasta("document.body.innerText.includes('Comprobado a las')", 'la salud');
     await esperar(500);
-    await medir('/sistema, salud desplegada');
-    await ir('/asistente', 'document.body.innerText.length > 200');
+    await medir('/system, salud desplegada');
+    await ir('/assistant', 'document.body.innerText.length > 200');
     await esperar(1500);
-    await medir(`/asistente (${agente.availability.status})`);
+    await medir(`/assistant (${agente.availability.status})`);
   }
 }
 
@@ -371,14 +371,14 @@ async function preguntar(pregunta, numero) {
 
 async function recorrerAsistente() {
   await ventana(VENTANAS[0]);
-  await ir('/asistente', "!!document.querySelector('#mensaje')");
+  await ir('/assistant', "!!document.querySelector('#mensaje')");
   for (const [posicion, pregunta] of preguntasDeLaGuia().entries()) {
     await preguntar(pregunta, posicion + 1);
   }
   for (const medidas of VENTANAS) {
     await ventana(medidas);
     escribir(`== ${medidas.ancho}×${medidas.alto}`);
-    await medir('/asistente, conversación');
+    await medir('/assistant, conversación');
   }
   await evaluar(
     `document.querySelectorAll('.tarjeta button.cabecera[aria-expanded="false"]').forEach((cabecera) => cabecera.click())`,
@@ -387,7 +387,7 @@ async function recorrerAsistente() {
   for (const medidas of VENTANAS) {
     await ventana(medidas);
     escribir(`== ${medidas.ancho}×${medidas.alto}, con las tarjetas abiertas`);
-    await medir('/asistente, conversación');
+    await medir('/assistant, conversación');
   }
   await pulsar('Empezar una conversación nueva');
 }

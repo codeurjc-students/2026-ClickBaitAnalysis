@@ -44,13 +44,13 @@ contrato, traducidas igual en los dos caminos.
 
 from collections.abc import Mapping
 
-from backend.core.idioma import INGLES
+from backend.core.language import ENGLISH
 from backend.core.models import ToolResult
-from backend.integrations.nlp.model_cards import model_id_de
+from backend.integrations.nlp.model_cards import model_id_of
 
-MODEL = model_id_de("detect_clickbait", INGLES)
+MODEL = model_id_of("detect_clickbait", ENGLISH)
 
-CLASIFICACION = "text-classification"
+CLASSIFICATION = "text-classification"
 ZERO_SHOT = "zero-shot-classification"
 
 # El vocabulario del modelo NO sale hacia fuera. La tool MCP publica
@@ -58,7 +58,7 @@ ZERO_SHOT = "zero-shot-classification"
 # mantenerlo estable significa que el próximo cambio de modelo no se propaga a
 # quien consume la señal. Traducir aquí es lo que convierte las etiquetas del
 # modelo en un detalle de implementación.
-ETIQUETAS = {
+LABELS = {
     "Clickbait": "clickbait",
     "Not Clickbait": "factual news",
 }
@@ -66,7 +66,7 @@ ETIQUETAS = {
 # Lo que se le pregunta a un zero-shot si la configuración no dice otra cosa:
 # las etiquetas del contrato tal cual, las mismas con que E3-02 y #109 midieron
 # a `facebook/bart-large-mnli`.
-ETIQUETAS_ZERO_SHOT = {
+ZERO_SHOT_LABELS = {
     "clickbait": "clickbait",
     "factual news": "factual news",
 }
@@ -76,8 +76,8 @@ async def detect(
     api,
     headline: str,
     model: str | None = None,
-    task: str = CLASIFICACION,
-    etiquetas: Mapping[str, str] | None = None,
+    task: str = CLASSIFICATION,
+    labels: Mapping[str, str] | None = None,
 ) -> ToolResult:
     """Clasifica un titular con el modelo de la señal y normaliza su etiqueta.
 
@@ -88,7 +88,7 @@ async def detect(
     Y desde #119 recibe también el **id del modelo**, por el mismo motivo un
     nivel más abajo: resolverlo aquí obligaría a este módulo a leer `settings`,
     y entonces no se podría importar sin un `.env` con las claves de API. Desde
-    #159, igual el modo (`task`) y las `etiquetas`: qué palabra del modelo
+    #159, igual el modo (`task`) y las `labels`: qué palabra del modelo
     corresponde a cada etiqueta del contrato. En un zero-shot, esas palabras son
     las que se le preguntan. Los defectos son los de la ficha, así que quien no
     configure nada no nota nada.
@@ -96,18 +96,18 @@ async def detect(
     if not headline or not headline.strip():
         return ToolResult.fail("El titular está vacío o no es válido")
 
-    modelo = model or MODEL
+    model_id = model or MODEL
     if task == ZERO_SHOT:
-        traduccion = etiquetas or ETIQUETAS_ZERO_SHOT
-        respuesta = await api.zero_shot(headline, modelo, list(traduccion))
+        translation = labels or ZERO_SHOT_LABELS
+        response = await api.zero_shot(headline, model_id, list(translation))
     else:
-        traduccion = etiquetas or ETIQUETAS
-        respuesta = await api.classify(headline, modelo)
-    if not respuesta.has_content():
-        return respuesta
+        translation = labels or LABELS
+        response = await api.classify(headline, model_id)
+    if not response.has_content():
+        return response
 
-    cruda = respuesta.data["label"]
-    if cruda not in traduccion:
+    raw = response.data["label"]
+    if raw not in translation:
         # Falla en vez de dejar pasar la etiqueta cruda. Si se colara, el
         # extractor de veredicto la compararía con «clickbait», no coincidiría,
         # y TODOS los titulares saldrían factuales — un fallo total que no
@@ -117,9 +117,9 @@ async def detect(
         # con otro vocabulario («Normal» en vez de «Not Clickbait», #119) y un
         # modelo de inferencia llamado como clasificador («neutral»).
         return ToolResult.fail(
-            f"{modelo} devolvió la etiqueta «{cruda}», que no está en el mapeo "
-            f"{sorted(traduccion)}: revisa qué etiquetas usa el modelo (`labels`), "
+            f"{model_id} devolvió la etiqueta «{raw}», que no está en el mapeo "
+            f"{sorted(translation)}: revisa qué etiquetas usa el modelo (`labels`), "
             "o si es de inferencia (NLI) y hay que llamarlo como zero-shot (`task`)"
         )
 
-    return ToolResult.ok({**respuesta.data, "label": traduccion[cruda]})
+    return ToolResult.ok({**response.data, "label": translation[raw]})

@@ -1,7 +1,7 @@
 """Tests del cliente y la herramienta de NewsData.io (#235).
 
 Sin red: `respx` hace de NewsData.io, con respuestas de la forma medida en
-`spikes/noticias_es.py`. La clave es de prueba (`con_clave`): en el CI no hay
+`spikes/noticias_es.py`. La clave es de prueba (`with_key`): en el CI no hay
 `NEWSDATA_API_KEY`. Los `integration` van contra la API real.
 """
 
@@ -14,17 +14,17 @@ from structlog.testing import capture_logs
 
 from backend.core.models import ToolResult
 from backend.integrations.newsdata import tool as newsdata_tool
-from backend.integrations.newsdata.client import NewsDataAPI, _fecha_iso
+from backend.integrations.newsdata.client import NewsDataAPI, _iso_date
 
-CLAVE_DE_PRUEBA = "clave-newsdata-de-prueba-235"
-ULTIMAS = f"{NewsDataAPI.BASE_URL}latest"
+TEST_KEY = "clave-newsdata-de-prueba-235"
+LATEST = f"{NewsDataAPI.BASE_URL}latest"
 
 
-def noticia(titulo: str | None = "WeatherNext 3, el modelo de IA de Google") -> dict:
+def news_item(title: str | None = "WeatherNext 3, el modelo de IA de Google") -> dict:
     """Una noticia con la forma que devuelve NewsData.io (medida el 9 oct 2026)."""
     return {
         "article_id": "a1b2c3",
-        "title": titulo,
+        "title": title,
         "link": "https://www.ejemplo.com/tecnologia/weathernext",
         "description": "Google DeepMind ha desarrollado un modelo de previsión.",
         # Lo que llega SIEMPRE en el plan gratuito: un aviso, no el texto.
@@ -39,107 +39,107 @@ def noticia(titulo: str | None = "WeatherNext 3, el modelo de IA de Google") -> 
     }
 
 
-def respuesta(*noticias: dict, cabeceras: dict | None = None) -> Response:
+def response(*news: dict, headers: dict | None = None) -> Response:
     return Response(
         200,
         json={
             "status": "success",
-            "totalResults": len(noticias),
-            "results": list(noticias),
+            "totalResults": len(news),
+            "results": list(news),
         },
-        headers=cabeceras,
+        headers=headers,
     )
 
 
 @pytest.fixture
-def con_clave(monkeypatch):
-    monkeypatch.setattr(NewsDataAPI, "API_KEY", CLAVE_DE_PRUEBA)
+def with_key(monkeypatch):
+    monkeypatch.setattr(NewsDataAPI, "API_KEY", TEST_KEY)
 
 
 @pytest.mark.asyncio
-async def test_extrae_los_campos_y_nunca_lee_content(con_clave):
+async def test_extracts_the_fields_and_never_reads_content(with_key):
     """`content` es «ONLY AVAILABLE IN PAID PLANS» en todas (medido): el cuerpo
     sale de `description`, y la fecha, a ISO 8601 como las demás fuentes."""
-    esperada = noticia()
+    expected = news_item()
     with respx.mock:
-        respx.get(ULTIMAS).mock(return_value=respuesta(esperada))
+        respx.get(LATEST).mock(return_value=response(expected))
         result = await NewsDataAPI().latest_articles("inteligencia artificial")
 
     assert result.success
     assert len(result.data) == 1
-    assert result.data[0]["title"] == esperada["title"]
-    assert result.data[0]["url"] == esperada["link"]
+    assert result.data[0]["title"] == expected["title"]
+    assert result.data[0]["url"] == expected["link"]
     assert result.data[0]["date"] == "2026-10-08T21:51:12Z"
-    assert result.data[0]["content"] == esperada["description"]
-    assert result.data[0]["source"] == esperada["source_name"]
+    assert result.data[0]["content"] == expected["description"]
+    assert result.data[0]["source"] == expected["source_name"]
 
 
 @pytest.mark.asyncio
-async def test_sin_nombre_del_medio_usa_su_id(con_clave):
-    sin_nombre = {**noticia(), "source_name": None}
+async def test_without_the_outlet_name_it_uses_its_id(with_key):
+    without_name = {**news_item(), "source_name": None}
     with respx.mock:
-        respx.get(ULTIMAS).mock(return_value=respuesta(sin_nombre))
+        respx.get(LATEST).mock(return_value=response(without_name))
         result = await NewsDataAPI().latest_articles()
 
     assert result.data[0]["source"] == "ambito"
 
 
 @pytest.mark.asyncio
-async def test_con_tema_busca_en_el_titular(con_clave):
+async def test_with_a_topic_it_searches_in_the_headline(with_key):
     """`qInTitle` y no `q`: `q` busca también en el texto completo, que el plan
     gratuito no da, y trajo 1 y 4 de 10 noticias del tema; `qInTitle`, 10 y 10
     (parte `busqueda` del spike)."""
     with respx.mock:
-        ruta = respx.get(ULTIMAS).mock(return_value=respuesta(noticia()))
+        path = respx.get(LATEST).mock(return_value=response(news_item()))
         await NewsDataAPI().latest_articles("inteligencia artificial")
 
-    enviado = ruta.calls.last.request.url.params
-    assert enviado["qInTitle"] == "inteligencia artificial"
-    assert "q" not in enviado
-    assert enviado["language"] == "es"
-    assert enviado["apikey"] == CLAVE_DE_PRUEBA
+    sent = path.calls.last.request.url.params
+    assert sent["qInTitle"] == "inteligencia artificial"
+    assert "q" not in sent
+    assert sent["language"] == "es"
+    assert sent["apikey"] == TEST_KEY
     # Ni país (noticias en español, no de un país) ni ventana de fechas, que
     # en el plan gratuito da 422 (medido).
-    assert "country" not in enviado
-    assert "timeframe" not in enviado
+    assert "country" not in sent
+    assert "timeframe" not in sent
 
 
 @pytest.mark.asyncio
-async def test_sin_tema_no_filtra(con_clave):
+async def test_without_a_topic_it_does_not_filter(with_key):
     with respx.mock:
-        ruta = respx.get(ULTIMAS).mock(return_value=respuesta(noticia()))
+        path = respx.get(LATEST).mock(return_value=response(news_item()))
         result = await NewsDataAPI().latest_articles()
 
     assert result.success
-    enviado = ruta.calls.last.request.url.params
-    assert "qInTitle" not in enviado
-    assert "q" not in enviado
+    sent = path.calls.last.request.url.params
+    assert "qInTitle" not in sent
+    assert "q" not in sent
 
 
 @pytest.mark.asyncio
-async def test_cada_noticia_dice_el_idioma_que_se_pidio(con_clave):
+async def test_each_news_item_says_the_requested_language(with_key):
     """El `lang` de cada titular en la pantalla del asistente sale de aquí
     (#263): es el idioma que se le pidió a NewsData.io, el del parámetro
     `language`, y no el nombre que trae cada noticia («spanish»)."""
     with respx.mock:
-        ruta = respx.get(ULTIMAS).mock(
-            return_value=respuesta(noticia(), noticia("Otro titular"))
+        path = respx.get(LATEST).mock(
+            return_value=response(news_item(), news_item("Otro titular"))
         )
         result = await NewsDataAPI().latest_articles("inteligencia artificial")
 
-    pedido = ruta.calls.last.request.url.params["language"]
-    assert pedido == "es"
-    assert [articulo["language"] for articulo in result.data] == [pedido, pedido]
+    requested = path.calls.last.request.url.params["language"]
+    assert requested == "es"
+    assert [article["language"] for article in result.data] == [requested, requested]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "cuerpo",
+    "body",
     [{"status": "success", "totalResults": 0, "results": []}, {"status": "success"}],
 )
-async def test_sin_noticias(con_clave, cuerpo):
+async def test_no_news(with_key, body):
     with respx.mock:
-        respx.get(ULTIMAS).mock(return_value=Response(200, json=cuerpo))
+        respx.get(LATEST).mock(return_value=Response(200, json=body))
         result = await NewsDataAPI().latest_articles("nadaquecoincidaabcde")
 
     assert not result.success
@@ -147,64 +147,66 @@ async def test_sin_noticias(con_clave, cuerpo):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("estado", [401, 422, 429, 500])
-async def test_un_fallo_de_la_api_no_se_disfraza_de_sin_noticias(con_clave, estado):
+@pytest.mark.parametrize("state", [401, 422, 429, 500])
+async def test_an_api_failure_is_not_disguised_as_no_news(with_key, state):
     """Como NYT (#212) y Guardian (#196). 401 es una clave que no existe y 422
     un parámetro que el plan no admite (los dos, medidos); 429, la cuota."""
     with respx.mock:
-        respx.get(ULTIMAS).mock(
-            return_value=Response(estado, json={"status": "error", "results": {}})
+        respx.get(LATEST).mock(
+            return_value=Response(state, json={"status": "error", "results": {}})
         )
         result = await NewsDataAPI().latest_articles("elecciones")
 
     assert not result.success
     assert "No articles found" not in result.error
-    assert str(estado) in result.error
+    assert str(state) in result.error
 
 
 @pytest.mark.asyncio
-async def test_el_error_publicado_no_lleva_la_clave_ni_la_url(con_clave):
+async def test_the_published_error_carries_neither_the_key_nor_the_url(with_key):
     """El error es una salida pública (#163)."""
     with respx.mock:
-        respx.get(ULTIMAS).mock(
-            return_value=Response(401, text=f"Invalid key: {CLAVE_DE_PRUEBA}")
+        respx.get(LATEST).mock(
+            return_value=Response(401, text=f"Invalid key: {TEST_KEY}")
         )
         result = await NewsDataAPI().latest_articles("elecciones")
 
     assert not result.success
-    assert CLAVE_DE_PRUEBA not in result.error
+    assert TEST_KEY not in result.error
     assert "newsdata.io" not in result.error
 
 
 @pytest.mark.asyncio
-async def test_sin_clave_no_pide_nada_y_dice_que_falta(monkeypatch):
+async def test_without_a_key_it_requests_nothing_and_says_it_is_missing(monkeypatch):
     monkeypatch.setattr(NewsDataAPI, "API_KEY", None)
     # La ruta, en el enrutador de ESTE `with` (#259): con argumentos,
     # `respx.mock` crea uno nuevo, y con `respx.get` la ruta quedaba en el
-    # global, así que `ruta.called` era falso pidiera lo que pidiera el cliente.
+    # global, así que `path.called` era falso pidiera lo que pidiera el cliente.
     with respx.mock(assert_all_called=False) as router:
-        ruta = router.get(ULTIMAS)
+        path = router.get(LATEST)
         result = await NewsDataAPI().latest_articles("elecciones")
 
-    assert not ruta.called
+    assert not path.called
     assert not result.success
     assert "NEWSDATA_API_KEY" in result.error
 
 
 @pytest.mark.asyncio
-async def test_quita_los_titulares_repetidos(con_clave):
+async def test_removes_duplicate_headlines(with_key):
     """La misma noticia llega a veces dos veces (medido): se queda la primera.
     Las que no traen titular no se comparan, y se quedan todas."""
-    repetida = noticia("Medio millón de pingüinos desaparecen")
-    otra = noticia("Lesaka estudiará sus bosques ante el cambio climático")
-    sin_titular = noticia(None)
+    repeated = news_item("Medio millón de pingüinos desaparecen")
+    other = news_item("Lesaka estudiará sus bosques ante el cambio climático")
+    without_headline = news_item(None)
     with respx.mock:
-        respx.get(ULTIMAS).mock(
-            return_value=respuesta(repetida, otra, repetida, sin_titular, sin_titular)
+        respx.get(LATEST).mock(
+            return_value=response(
+                repeated, other, repeated, without_headline, without_headline
+            )
         )
         result = await NewsDataAPI().latest_articles("cambio climático")
 
-    assert [articulo["title"] for articulo in result.data] == [
+    assert [article["title"] for article in result.data] == [
         "Medio millón de pingüinos desaparecen",
         "Lesaka estudiará sus bosques ante el cambio climático",
         None,
@@ -214,27 +216,27 @@ async def test_quita_los_titulares_repetidos(con_clave):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("cabeceras", "restantes"),
+    ("headers", "remaining"),
     [
         ({"x-api-limit-remaining": "187"}, 187),
         ({"x-api-limit-remaining": "unlimited"}, None),
         ({}, None),
     ],
 )
-async def test_la_cuota_restante_sale_de_la_cabecera(con_clave, cabeceras, restantes):
+async def test_the_remaining_quota_comes_from_the_header(with_key, headers, remaining):
     """NewsData.io publica los créditos del día que quedan (medido). Una cabecera
     rara no puede convertir en un fallo una petición que salió bien."""
     with respx.mock:
-        respx.get(ULTIMAS).mock(return_value=respuesta(noticia(), cabeceras=cabeceras))
+        respx.get(LATEST).mock(return_value=response(news_item(), headers=headers))
         api = NewsDataAPI()
         result = await api.latest_articles("elecciones")
 
     assert result.success
-    assert api.remaining_quota == restantes
+    assert api.remaining_quota == remaining
 
 
 @pytest.mark.parametrize(
-    ("fecha", "zona", "esperada"),
+    ("date", "zone", "expected"),
     [
         ("2026-10-08 21:51:12", "UTC", "2026-10-08T21:51:12Z"),
         # Con otra zona o con otro formato, tal cual: mejor una fecha en un
@@ -244,30 +246,30 @@ async def test_la_cuota_restante_sale_de_la_cabecera(con_clave, cabeceras, resta
         (None, "UTC", None),
     ],
 )
-def test_la_fecha_pasa_a_iso_solo_si_es_la_medida(fecha, zona, esperada):
-    assert _fecha_iso(fecha, zona) == esperada
+def test_the_date_becomes_iso_only_if_it_is_the_measured_one(date, zone, expected):
+    assert _iso_date(date, zone) == expected
 
 
 @pytest.mark.asyncio
-async def test_un_tema_que_solo_dice_none_es_buscar_sin_tema(monkeypatch):
+async def test_a_topic_that_only_says_none_means_searching_without_topic(monkeypatch):
     """#197, como en NYT y Guardian."""
-    recibido = []
+    received = []
 
-    async def buscar(self, topic=None):
-        recibido.append(topic)
+    async def search(self, topic=None):
+        received.append(topic)
         return ToolResult.ok([])
 
-    monkeypatch.setattr(NewsDataAPI, "latest_articles", buscar)
+    monkeypatch.setattr(NewsDataAPI, "latest_articles", search)
     mcp = FastMCP("test")
     newsdata_tool.register(mcp)
 
     await mcp.call_tool("get_newsdata_news", {"topic": "None"})
 
-    assert recibido == [None]
+    assert received == [None]
 
 
 @pytest.mark.asyncio
-async def test_la_herramienta_sin_clave_dice_que_falta(monkeypatch):
+async def test_the_tool_without_a_key_says_it_is_missing(monkeypatch):
     monkeypatch.setattr(NewsDataAPI, "API_KEY", None)
     mcp = FastMCP("test")
     newsdata_tool.register(mcp)
@@ -280,7 +282,7 @@ async def test_la_herramienta_sin_clave_dice_que_falta(monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_una_clave_mala_da_el_error_real(monkeypatch):
+async def test_a_bad_key_gives_the_real_error(monkeypatch):
     """Contra la API real: a una clave que no existe NewsData.io responde 401
     (medido el 9 oct 2026). La clave tampoco puede salir."""
     monkeypatch.setattr(NewsDataAPI, "API_KEY", "clave-que-no-existe-235")
@@ -295,7 +297,7 @@ async def test_una_clave_mala_da_el_error_real(monkeypatch):
 @pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.skipif(NewsDataAPI.API_KEY is None, reason="sin NEWSDATA_API_KEY")
-async def test_trae_noticias_en_espanol():
+async def test_fetches_news_in_spanish():
     """Gasta uno de los 200 créditos del día."""
     result = await NewsDataAPI().latest_articles("inteligencia artificial")
 

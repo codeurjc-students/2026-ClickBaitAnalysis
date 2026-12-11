@@ -2,7 +2,7 @@
 """Qué hay configurado de verdad: qué backend, qué modelo y qué ficha.
 
 Este módulo es —con `remote.py`, que necesita el token— **el único de la capa NLP
-al que se le permite leer `settings`**, y `tests/test_arquitectura.py` lo vigila.
+al que se le permite leer `settings`**, y `tests/test_architecture.py` lo vigila.
 Esa restricción es la que decide la forma de todo lo de abajo: los detectores no
 resuelven su configuración, la **reciben**. Si `incoherence.py` llamara aquí para
 saber su id, arrastraría `settings`, y su comportamiento dependería del `.env`
@@ -13,14 +13,14 @@ de API eran obligatorios, y el detector dejaba de poder importarse sin un `.env`
 Su oficio era «decidir DÓNDE corre el modelo». Desde #119 decide también **cuál
 es** y **qué ficha se publica**, que es el mismo trabajo con un parámetro más;
 desde #93, **con qué umbral decide** cada señal que corta por uno; desde #159,
-**cómo se le llama** al modelo de `detect_clickbait` (`get_invocacion`); y desde
-#229, **en qué idiomas se analiza** (`motivo_si_no_se_analiza`).
+**cómo se le llama** al modelo de `detect_clickbait` (`get_invocation`); y desde
+#229, **en qué idiomas se analiza** (`reason_if_not_analyzed`).
 
-Desde #230, todo eso **por idioma**. Cada `get_*` y `ficha_efectiva` reciben el
+Desde #230, todo eso **por idioma**. Cada `get_*` y `effective_card` reciben el
 idioma, y es obligatorio: con un defecto, quien lo olvidara recibiría el modelo
 inglés para un titular en español sin que nada fallara, que es lo que #229
 vino a cortar. Y cada señal decide si analiza un titular en ese idioma con una
-sola regla, `_analiza`, que miran la puerta, la publicación de las fichas y el
+sola regla, `_analyzes`, que miran la puerta, la publicación de las fichas y el
 precalentado: así no se puede publicar la ficha de un modelo que no se ejecuta,
 ni ejecutar uno sin ficha.
 """
@@ -30,57 +30,57 @@ from functools import lru_cache
 from typing import cast
 
 from backend.config.settings import (
-    ModeloConInvocacion,
-    UmbralConfigurable,
+    ConfigurableThreshold,
+    ModelWithInvocation,
     settings,
 )
-from backend.core.idioma import ESPANOL, INGLES, NOMBRES, Idioma
+from backend.core.language import ENGLISH, LANGUAGE_NAMES, SPANISH, Language
 from backend.integrations.nlp import dedicated, lexical, linear
 from backend.integrations.nlp.base import NLPBackend
 from backend.integrations.nlp.incoherence import IncoherenceDetector
 from backend.integrations.nlp.local import LocalNLPClient  # local.py
 from backend.integrations.nlp.model_cards import (
-    FichaDeclarada,
-    ficha_declarada,
-    fichas_en,
-    model_id_de,
+    DeclaredCard,
+    cards_in,
+    declared_card,
+    model_id_of,
 )
-from backend.integrations.nlp.outputs import FichaModelo
+from backend.integrations.nlp.outputs import ModelCard
 from backend.integrations.nlp.remote import HFClient  # remote.py
 
 # Los umbrales POR DEFECTO, leídos del detector que los usa (#93). Viven allí y
 # no aquí porque allí está escrito por qué valen lo que valen (E4-03, #92); aquí
 # sólo se decide si la configuración los sustituye.
-_UMBRALES_DEL_DETECTOR: dict[UmbralConfigurable, float] = {
+_DETECTOR_THRESHOLDS: dict[ConfigurableThreshold, float] = {
     "detect_clickbait_lexical": lexical.THRESHOLD,
     "detect_clickbait_incoherence": IncoherenceDetector.THRESHOLD,
 }
 
-_INCOHERENCIA = "detect_clickbait_incoherence"
+_INCOHERENCE = "detect_clickbait_incoherence"
 
 # Los idiomas en que puede analizar una señal (#230), en el orden en que se
 # publican sus fichas. Cuál analiza cada señal lo dicen sus fichas y la
-# configuración: ver `_analiza`.
-IDIOMAS_DE_LAS_SENALES: tuple[Idioma, ...] = (INGLES, ESPANOL)
+# configuración: ver `_analyzes`.
+SIGNAL_LANGUAGES: tuple[Language, ...] = (ENGLISH, SPANISH)
 
 # Las señales que NO analizan un idioma por decisión, no por falta de modelo, y
 # el motivo que dan. Decidido al definir `v0.8` (7 oct): unas listas del léxico
 # en español son trabajo futuro.
-_NO_ANALIZA: dict[tuple[str, Idioma], str] = {
-    ("detect_clickbait_lexical", ESPANOL): (
+_NOT_ANALYZED: dict[tuple[str, Language], str] = {
+    ("detect_clickbait_lexical", SPANISH): (
         "El titular parece estar en español: el léxico no lo analiza, porque sus "
         "listas de pistas son de titulares en inglés (Chakraborty)."
     ),
 }
 
 # Por qué una señal no analiza un idioma cuando se MIDIÓ que su modelo no sirve.
-# Al revés que `_NO_ANALIZA`, que es una decisión, no impide probar otro modelo
+# Al revés que `_NOT_ANALYZED`, que es una decisión, no impide probar otro modelo
 # por configuración (#230): sólo sustituye al «aún no lo analiza» genérico.
 # La incoherencia en español: #233 midió un modelo multilingüe en TA1C, y la
 # similitud entre titular y cuerpo no separa el clickbait (AUC 0,594; ningún
 # umbral llega a precisión 0,50).
-_MOTIVOS_MEDIDOS: dict[tuple[str, Idioma], str] = {
-    (_INCOHERENCIA, ESPANOL): (
+_MEASURED_REASONS: dict[tuple[str, Language], str] = {
+    (_INCOHERENCE, SPANISH): (
         "El titular parece estar en español: la incoherencia no lo analiza, "
         "porque en titulares en español la similitud con el artículo apenas "
         "distingue el clickbait (medido con TA1C)."
@@ -88,17 +88,17 @@ _MOTIVOS_MEDIDOS: dict[tuple[str, Idioma], str] = {
 }
 
 
-def _modelos_configurados(idioma: Idioma) -> Mapping[str, str | ModeloConInvocacion]:
+def _configured_models(language: Language) -> Mapping[str, str | ModelWithInvocation]:
     """Los modelos puestos por configuración para un idioma (#230), leídos en
     cada llamada como todo lo de aquí (#87)."""
-    if idioma == ESPANOL:
+    if language == SPANISH:
         return settings.nlp_models_es
-    if idioma == INGLES:
+    if language == ENGLISH:
         return settings.nlp_models
     return {}
 
 
-def _umbrales_configurados(idioma: Idioma) -> Mapping[str, float]:
+def _configured_thresholds(language: Language) -> Mapping[str, float]:
     """Los umbrales puestos por configuración para un idioma (#230).
 
     Con `cast` porque las claves son `Literal` distintos en cada idioma —en
@@ -106,72 +106,68 @@ def _umbrales_configurados(idioma: Idioma) -> Mapping[str, float]:
     se pide una más ancha. Leer con una que no está da `None`, que es lo que se
     quiere: el umbral del detector.
     """
-    if idioma == ESPANOL:
+    if language == SPANISH:
         return cast(Mapping[str, float], settings.nlp_thresholds_es)
-    if idioma == INGLES:
+    if language == ENGLISH:
         return cast(Mapping[str, float], settings.nlp_thresholds)
     return {}
 
 
-def _analiza(signal: str, idioma: Idioma) -> bool:
+def _analyzes(signal: str, language: Language) -> bool:
     """¿Analiza esta señal un titular en este idioma? La regla única (#230).
 
     Sí si tiene ficha en él, o si es un modelo descargable y tiene uno puesto
     por configuración para ese idioma: un experimento, que se ejecuta con una
-    ficha «sin evaluar». No si no lo analiza por decisión (`_NO_ANALIZA`), ni si
+    ficha «sin evaluar». No si no lo analiza por decisión (`_NOT_ANALYZED`), ni si
     no es un modelo descargable: al léxico y al lineal no se les puede cambiar
     un modelo que no tienen. El lineal analiza el español por su ficha: es
     bilingüe desde #231.
     """
-    if (signal, idioma) in _NO_ANALIZA:
+    if (signal, language) in _NOT_ANALYZED:
         return False
-    if ficha_declarada(signal, idioma) is not None:
+    if declared_card(signal, language) is not None:
         return True
-    inglesa = ficha_declarada(signal, INGLES)
-    descargable = inglesa is not None and inglesa["model_id"] is not None
-    return descargable and signal in _modelos_configurados(idioma)
+    english = declared_card(signal, ENGLISH)
+    downloadable = english is not None and english["model_id"] is not None
+    return downloadable and signal in _configured_models(language)
 
 
-def idiomas_de(signal: str) -> list[Idioma]:
+def languages_of(signal: str) -> list[Language]:
     """En qué idiomas analiza una señal, en el orden en que se publican.
 
     Lo usan quienes publican las fichas —`describe_models` y el catálogo— y
-    `precalentar`. Miran la misma regla que la puerta, así que no pueden enseñar
+    `preheat`. Miran la misma regla que la puerta, así que no pueden enseñar
     la ficha de un modelo que no se ejecuta, ni dejar uno sin calentar.
     """
-    return [idioma for idioma in IDIOMAS_DE_LAS_SENALES if _analiza(signal, idioma)]
+    return [language for language in SIGNAL_LANGUAGES if _analyzes(signal, language)]
 
 
-def motivo_si_no_se_analiza(signal: str, idioma: Idioma) -> str | None:
+def reason_if_not_analyzed(signal: str, language: Language) -> str | None:
     """Por qué una señal no analiza un titular en ese idioma, o `None` si lo
     analiza.
 
     Desde #230 lo decide cada señal: en inglés, todas; en español, las que
     tengan modelo (en `v0.8`, el lineal, la dedicada y el tono), y el léxico
     nunca; en otro idioma, ninguna. La incoherencia da el motivo medido de
-    `_MOTIVOS_MEDIDOS` (#233).
+    `_MEASURED_REASONS` (#233).
     Hasta entonces era una puerta para el titular entero (#229).
 
     La frase vive aquí, y no en cada fachada, para que el análisis completo y las
     herramientas sueltas digan exactamente lo mismo (la lección de #116: dos
     copias de un texto acaban diciendo cosas distintas).
     """
-    if idioma not in IDIOMAS_DE_LAS_SENALES:
-        return (
-            f"El titular parece estar en {NOMBRES[idioma]}: ninguna señal lo analiza."
-        )
-    if motivo := _NO_ANALIZA.get((signal, idioma)):
-        return motivo
-    if _analiza(signal, idioma):
+    if language not in SIGNAL_LANGUAGES:
+        return f"El titular parece estar en {LANGUAGE_NAMES[language]}: ninguna señal lo analiza."
+    if reason := _NOT_ANALYZED.get((signal, language)):
+        return reason
+    if _analyzes(signal, language):
         return None
-    if motivo := _MOTIVOS_MEDIDOS.get((signal, idioma)):
-        return motivo
-    return (
-        f"El titular parece estar en {NOMBRES[idioma]}: esta señal aún no lo analiza."
-    )
+    if reason := _MEASURED_REASONS.get((signal, language)):
+        return reason
+    return f"El titular parece estar en {LANGUAGE_NAMES[language]}: esta señal aún no lo analiza."
 
 
-def motivo_si_el_cuerpo_no_se_compara(idioma: Idioma) -> str | None:
+def reason_if_body_not_compared(language: Language) -> str | None:
     """Por qué la incoherencia no compara un cuerpo en ese idioma, o `None` si
     lo compara.
 
@@ -186,17 +182,17 @@ def motivo_si_el_cuerpo_no_se_compara(idioma: Idioma) -> str | None:
     cuerpo en idiomas distintos se compararían con el modelo del titular: está
     apuntado en #217.
     """
-    if _analiza(_INCOHERENCIA, idioma):
+    if _analyzes(_INCOHERENCE, language):
         return None
-    idiomas = " y ".join(NOMBRES[uno] for uno in idiomas_de(_INCOHERENCIA))
+    languages = " y ".join(LANGUAGE_NAMES[one] for one in languages_of(_INCOHERENCE))
     return (
-        f"El cuerpo parece estar en {NOMBRES[idioma]}: por ahora la incoherencia "
-        f"sólo compara titular y cuerpo en {idiomas}."
+        f"El cuerpo parece estar en {LANGUAGE_NAMES[language]}: por ahora la incoherencia "
+        f"sólo compara titular y cuerpo en {languages}."
     )
 
 
 @lru_cache(maxsize=2)
-def _backend_para(nombre: str) -> NLPBackend:
+def _backend_for(name: str) -> NLPBackend:
     """Un cliente por backend, construido la primera vez que hace falta.
 
     **La clave de caché es la configuración**, y eso resuelve #87 sin inventar
@@ -215,7 +211,7 @@ def _backend_para(nombre: str) -> NLPBackend:
     en la clave (#230): el mismo cliente sirve los modelos de los dos idiomas,
     y cachea cada `pipeline` por su id.
     """
-    match nombre:
+    match name:
         case "local":
             return LocalNLPClient()
         case "remote":
@@ -226,11 +222,11 @@ def _backend_para(nombre: str) -> NLPBackend:
 
 def get_nlp_backend() -> NLPBackend:
     """El backend NLP que dice la configuración AHORA."""
-    return _backend_para(settings.nlp_backend)
+    return _backend_for(settings.nlp_backend)
 
 
 @lru_cache(maxsize=4)
-def _detector_para(model_id: str, threshold: float) -> IncoherenceDetector:
+def _detector_for(model_id: str, threshold: float) -> IncoherenceDetector:
     """Un detector por modelo Y umbral: la caché va por el valor de la
     configuración (#119), así que cambiar cualquiera de los dos da otro.
 
@@ -246,23 +242,23 @@ def _detector_para(model_id: str, threshold: float) -> IncoherenceDetector:
     return IncoherenceDetector(model_id, threshold)
 
 
-def get_incoherence_detector(idioma: Idioma) -> IncoherenceDetector:
+def get_incoherence_detector(language: Language) -> IncoherenceDetector:
     """El detector de incoherencia configurado, siempre el mismo objeto.
 
     Vive aquí y no en cada fachada por el mismo motivo que el backend: carga su
     modelo de forma perezosa y lo cachea **por instancia**, así que dos
     instancias serían dos copias del modelo en memoria. Con un único punto,
-    `precalentar()` calienta exactamente el objeto que va a usar la petición —
+    `preheat()` calienta exactamente el objeto que va a usar la petición —
     que antes era una advertencia escrita en el orquestador y ahora lo garantiza
     la construcción.
     """
-    return _detector_para(
-        get_model_id(_INCOHERENCIA, idioma),
-        get_threshold(_INCOHERENCIA, idioma),
+    return _detector_for(
+        get_model_id(_INCOHERENCE, language),
+        get_threshold(_INCOHERENCE, language),
     )
 
 
-def get_threshold(signal: UmbralConfigurable, idioma: Idioma) -> float:
+def get_threshold(signal: ConfigurableThreshold, language: Language) -> float:
     """El umbral con el que decide una señal: el configurado, o el de su detector.
 
     Como el modelo, se resuelve en cada llamada: una constante de módulo
@@ -275,7 +271,7 @@ def get_threshold(signal: UmbralConfigurable, idioma: Idioma) -> float:
     así que un modelo en español sigue siendo un experimento con su ficha «sin
     evaluar».
     """
-    return _umbrales_configurados(idioma).get(signal, _UMBRALES_DEL_DETECTOR[signal])
+    return _configured_thresholds(language).get(signal, _DETECTOR_THRESHOLDS[signal])
 
 
 def get_top_cues() -> int:
@@ -284,7 +280,7 @@ def get_top_cues() -> int:
     return settings.nlp_linear_top_cues or linear.TOP_CUES
 
 
-def get_model_id(signal: str, idioma: Idioma) -> str:
+def get_model_id(signal: str, language: Language) -> str:
     """El modelo que ejecuta una señal en un idioma: el configurado, o el de su
     ficha.
 
@@ -293,25 +289,25 @@ def get_model_id(signal: str, idioma: Idioma) -> str:
     `_SENTIMENT_MODEL` en el orquestador— así que el valor quedaba fijado en el
     primer import y ninguna configuración posterior lo movía.
     """
-    return get_invocacion(signal, idioma).id
+    return get_invocation(signal, language).id
 
 
-def get_invocacion(signal: str, idioma: Idioma) -> ModeloConInvocacion:
+def get_invocation(signal: str, language: Language) -> ModelWithInvocation:
     """El modelo de una señal y cómo se le llama (#159): el configurado, o el de
     su ficha como clasificador con sus etiquetas de siempre.
 
     Una cadena en `nlp_models` es sólo el id, como desde #119; el objeto, en
     `detect_clickbait`, trae además el modo y las etiquetas. Desde #230, de la
     configuración y la ficha del idioma: en uno que la señal no analiza no hay
-    nada que devolver, y `model_id_de` lo dice. La puerta va antes.
+    nada que devolver, y `model_id_of` lo dice. La puerta va antes.
     """
-    configurado = _modelos_configurados(idioma).get(signal)
-    if isinstance(configurado, ModeloConInvocacion):
-        return configurado
-    return ModeloConInvocacion(id=configurado or model_id_de(signal, idioma))
+    configured = _configured_models(language).get(signal)
+    if isinstance(configured, ModelWithInvocation):
+        return configured
+    return ModelWithInvocation(id=configured or model_id_of(signal, language))
 
 
-def ficha_efectiva(signal: str, idioma: Idioma) -> FichaModelo:
+def effective_card(signal: str, language: Language) -> ModelCard:
     """La ficha que se publica, con el modelo que se ejecuta de verdad.
 
     Cuando el modelo está sobrescrito por configuración pasan dos cosas, y las
@@ -336,7 +332,7 @@ def ficha_efectiva(signal: str, idioma: Idioma) -> FichaModelo:
     puerta entre la ficha declarada y la publicada.
 
     Desde #93, un umbral puesto por configuración añade un aviso delante: ver
-    ``_con_aviso_de_umbral``. Y desde #159 cuenta también CÓMO se llama al
+    ``_with_threshold_notice``. Y desde #159 cuenta también CÓMO se llama al
     modelo: un zero-shot o un clasificador con otras etiquetas es otra señal
     aunque el id sea el mismo, y la ficha publica qué se le pregunta.
 
@@ -344,89 +340,88 @@ def ficha_efectiva(signal: str, idioma: Idioma) -> FichaModelo:
     analiza con un modelo puesto por configuración, y se publica como cualquier
     modelo cambiado: el hueco de su ficha inglesa —dimensión y tipo—, sin
     medidas. Pedirla en un idioma que la señal no analiza es un error de quien
-    llama: la puerta (`motivo_si_no_se_analiza`) va antes.
+    llama: la puerta (`reason_if_not_analyzed`) va antes.
 
     Y desde #234, la revisión de los pesos (``revision``): con un modelo
     puesto por configuración se publica la de la ficha mientras el id sea el
     suyo, aunque se le llame de otra forma, porque los pesos son los mismos;
     con otro id, ``None``, porque ése no se fija ni se hornea.
     """
-    if not _analiza(signal, idioma):
+    if not _analyzes(signal, language):
         raise ValueError(
-            f"La señal «{signal}» no analiza titulares en {NOMBRES[idioma]}."
+            f"La señal «{signal}» no analiza titulares en {LANGUAGE_NAMES[language]}."
         )
-    declarada = ficha_declarada(signal, idioma)
-    configurado = _modelos_configurados(idioma).get(signal)
-    if isinstance(configurado, ModeloConInvocacion):
-        invocacion, modelo = configurado, configurado.id
+    declared = declared_card(signal, language)
+    configured = _configured_models(language).get(signal)
+    if isinstance(configured, ModelWithInvocation):
+        invocation, model = configured, configured.id
     else:
-        invocacion, modelo = None, configurado
+        invocation, model = None, configured
 
-    if declarada is not None and (
-        not modelo or (modelo == declarada["model_id"] and _como_se_midio(invocacion))
+    if declared is not None and (
+        not model or (model == declared["model_id"] and _as_measured(invocation))
     ):
-        return _con_aviso_de_umbral(signal, idioma, _publicable(declarada))
+        return _with_threshold_notice(signal, language, _publishable(declared))
 
-    ficha = declarada or fichas_en(INGLES)[signal]
-    if declarada is None:
-        sustitucion = f"Este modelo se ha puesto por configuración para los titulares en {NOMBRES[idioma]}, que la señal no analiza con ningún modelo medido en este proyecto."
-    elif modelo != declarada["model_id"]:
-        sustitucion = f"Este modelo se ha puesto por configuración en lugar de `{declarada['model_id']}`, así que las limitaciones medidas de aquél no se publican aquí: eran suyas."
+    card = declared or cards_in(ENGLISH)[signal]
+    if declared is None:
+        substitution = f"Este modelo se ha puesto por configuración para los titulares en {LANGUAGE_NAMES[language]}, que la señal no analiza con ningún modelo medido en este proyecto."
+    elif model != declared["model_id"]:
+        substitution = f"Este modelo se ha puesto por configuración en lugar de `{declared['model_id']}`, así que las limitaciones medidas de aquél no se publican aquí: eran suyas."
     else:
-        sustitucion = "Este modelo se llama por configuración de otra forma que como se midió, así que sus limitaciones medidas no se publican aquí: eran de la otra forma."
-    zero_shot = invocacion is not None and invocacion.task == dedicated.ZERO_SHOT
-    publicada: FichaModelo = {
-        **_publicable(ficha),
-        "language": idioma,
-        "model_id": modelo,
-        "revision": ficha["revision"] if modelo == ficha["model_id"] else None,
-        "name": f"{modelo} ({'zero-shot, ' if zero_shot else ''}puesto por configuración)",
+        substitution = "Este modelo se llama por configuración de otra forma que como se midió, así que sus limitaciones medidas no se publican aquí: eran de la otra forma."
+    zero_shot = invocation is not None and invocation.task == dedicated.ZERO_SHOT
+    published: ModelCard = {
+        **_publishable(card),
+        "language": language,
+        "model_id": model,
+        "revision": card["revision"] if model == card["model_id"] else None,
+        "name": f"{model} ({'zero-shot, ' if zero_shot else ''}puesto por configuración)",
         "limitations": [
-            f"SIN EVALUAR EN ESTE PROYECTO. {sustitucion} Lo que sigue siendo cierto es lo que describe la señal y no al modelo — mide `{ficha['dimension']}` y es de tipo `{ficha['type']}`.",
-            *_como_se_le_llama(invocacion),
+            f"SIN EVALUAR EN ESTE PROYECTO. {substitution} Lo que sigue siendo cierto es lo que describe la señal y no al modelo — mide `{card['dimension']}` y es de tipo `{card['type']}`.",
+            *_how_it_is_called(invocation),
         ],
     }
     if zero_shot:
-        publicada["task"] = (
+        published["task"] = (
             "Clasifica el titular como clickbait vs factual con un modelo zero-shot: "
             "no se entrenó para esta tarea, y elige entre las etiquetas que se le "
             "preguntan."
         )
-    return _con_aviso_de_umbral(signal, idioma, publicada)
+    return _with_threshold_notice(signal, language, published)
 
 
-def _como_se_midio(invocacion: ModeloConInvocacion | None) -> bool:
+def _as_measured(invocation: ModelWithInvocation | None) -> bool:
     """¿Se llama al modelo como se midió: clasificador, con sus etiquetas?"""
-    return invocacion is None or (
-        invocacion.task == dedicated.CLASIFICACION
-        and invocacion.labels in (None, dedicated.ETIQUETAS)
+    return invocation is None or (
+        invocation.task == dedicated.CLASSIFICATION
+        and invocation.labels in (None, dedicated.LABELS)
     )
 
 
-def _como_se_le_llama(invocacion: ModeloConInvocacion | None) -> list[str]:
+def _how_it_is_called(invocation: ModelWithInvocation | None) -> list[str]:
     """Lo que la ficha tiene que decir del modo y de las etiquetas (#159)."""
-    if invocacion is None:
+    if invocation is None:
         return []
-    if invocacion.task == dedicated.ZERO_SHOT:
-        preguntas = invocacion.labels or dedicated.ETIQUETAS_ZERO_SHOT
-        lista = " y ".join(
-            f"«{pregunta}» (→ {etiqueta})" for pregunta, etiqueta in preguntas.items()
+    if invocation.task == dedicated.ZERO_SHOT:
+        questions = invocation.labels or dedicated.ZERO_SHOT_LABELS
+        items = " y ".join(
+            f"«{question}» (→ {label})" for question, label in questions.items()
         )
         return [
-            f"ZERO-SHOT: no se entrenó para esta tarea; se le pregunta entre {lista}. La redacción de esas etiquetas forma parte de la pregunta: con otras, el mismo modelo da otro resultado."
+            f"ZERO-SHOT: no se entrenó para esta tarea; se le pregunta entre {items}. La redacción de esas etiquetas forma parte de la pregunta: con otras, el mismo modelo da otro resultado."
         ]
-    if invocacion.labels:
-        traduccion = ", ".join(
-            f"«{palabra}» → {etiqueta}"
-            for palabra, etiqueta in invocacion.labels.items()
+    if invocation.labels:
+        translation = ", ".join(
+            f"«{word}» → {label}" for word, label in invocation.labels.items()
         )
-        return [f"Sus etiquetas se traducen así: {traduccion}."]
+        return [f"Sus etiquetas se traducen así: {translation}."]
     return []
 
 
-def _con_aviso_de_umbral(
-    signal: str, idioma: Idioma, ficha: FichaModelo
-) -> FichaModelo:
+def _with_threshold_notice(
+    signal: str, language: Language, card: ModelCard
+) -> ModelCard:
     """La ficha, con un aviso delante si el umbral no es el de sus medidas (#93).
 
     Al revés que con otro modelo (#119), las limitaciones NO se quitan: el
@@ -434,36 +429,36 @@ def _con_aviso_de_umbral(
     siguen siendo ciertos. Lo que deja de valer son las cifras de acierto,
     medidas con el umbral por defecto, y eso es lo que dice el aviso.
     """
-    if signal not in _UMBRALES_DEL_DETECTOR:
-        return ficha
-    defecto = _UMBRALES_DEL_DETECTOR[signal]
-    umbral = get_threshold(signal, idioma)
-    if umbral == defecto:
-        return ficha
-    aviso = (
-        f"UMBRAL PUESTO POR CONFIGURACIÓN: {umbral:g} en lugar de {defecto:g}. "
-        f"Las cifras de esta ficha se midieron con {defecto:g}; con este umbral, "
+    if signal not in _DETECTOR_THRESHOLDS:
+        return card
+    default = _DETECTOR_THRESHOLDS[signal]
+    threshold = get_threshold(signal, language)
+    if threshold == default:
+        return card
+    notice = (
+        f"UMBRAL PUESTO POR CONFIGURACIÓN: {threshold:g} en lugar de {default:g}. "
+        f"Las cifras de esta ficha se midieron con {default:g}; con este umbral, "
         "la precisión y el recall son otros, sin medir en este proyecto."
     )
-    return {**ficha, "limitations": [aviso, *ficha["limitations"]]}
+    return {**card, "limitations": [notice, *card["limitations"]]}
 
 
-def _publicable(ficha: FichaDeclarada) -> FichaModelo:
+def _publishable(card: DeclaredCard) -> ModelCard:
     """La ficha sin las notas de operación (#211).
 
     Clave a clave y no copiando el diccionario: así no se cuela nada que se
-    declare de más, y si ``FichaModelo`` gana un campo, pyright exige
+    declare de más, y si ``ModelCard`` gana un campo, pyright exige
     añadirlo aquí.
     """
     return {
-        "signal": ficha["signal"],
-        "language": ficha["language"],
-        "model_id": ficha["model_id"],
-        "revision": ficha["revision"],
-        "name": ficha["name"],
-        "task": ficha["task"],
-        "type": ficha["type"],
-        "dimension": ficha["dimension"],
-        "limitations": ficha["limitations"],
-        "backend": ficha["backend"],
+        "signal": card["signal"],
+        "language": card["language"],
+        "model_id": card["model_id"],
+        "revision": card["revision"],
+        "name": card["name"],
+        "task": card["task"],
+        "type": card["type"],
+        "dimension": card["dimension"],
+        "limitations": card["limitations"],
+        "backend": card["backend"],
     }

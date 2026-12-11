@@ -180,7 +180,7 @@ export interface paths {
          *     las señales remotas no son deterministas.
          *
          *     Habilita volver a un resultado desde el historial (#129) y una futura ruta
-         *     `/analisis/:id` en la SPA, que #127 dejó preparada: su bloque de resultados
+         *     `/analysis/:id` en la SPA, que #127 dejó preparada: su bloque de resultados
          *     recibe el análisis como entrada, así que esa pantalla sólo tendría que
          *     resolverlo desde aquí y alimentar al mismo componente.
          *
@@ -367,10 +367,10 @@ export interface components {
          *     siempre, sin que haya que abrir la ficha.
          */
         AgentInfo: {
-            availability: components["schemas"]["Disponibilidad"];
-            model_card: components["schemas"]["FichaLLM"];
+            availability: components["schemas"]["Availability"];
+            model_card: components["schemas"]["LLMCard"];
             /** @description Si las respuestas del asistente son GRABADAS (#265): de qué modelo, de qué día y sobre qué commit. `null` si es el modelo respondiendo ahora, o si no hay asistente. La interfaz avisa siempre que no sea `null`, y lo lee de aquí: nunca del nombre del modelo ni del texto de `availability`. */
-            recording: components["schemas"]["InfoGrabacion"] | null;
+            recording: components["schemas"]["RecordingInfo"] | null;
             prompt: components["schemas"]["AgentPrompt"];
             /**
              * Max History Chars
@@ -450,7 +450,7 @@ export interface components {
          *     salida sería escribir dos veces (insertar, leer el id, volcar de nuevo y
          *     ``UPDATE``): dos escrituras por un campo que el sobre da gratis.
          *
-         *     Precio: un nivel de anidamiento (``respuesta.analysis.signals``). Se paga una
+         *     Precio: un nivel de anidamiento (``response.analysis.signals``). Se paga una
          *     vez, en el servicio de Angular.
          */
         AnalyzeResult: {
@@ -460,6 +460,18 @@ export interface components {
              */
             id?: number | null;
             analysis: components["schemas"]["AnalyzeResponse"];
+        };
+        /** Availability */
+        Availability: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "unreachable" | "model_missing" | "available";
+            /** Detail */
+            detail: string;
+            /** Model */
+            model?: string | null;
         };
         /**
          * CatalogResponse
@@ -512,7 +524,7 @@ export interface components {
              */
             created_at: string;
             /** Steps */
-            steps: (components["schemas"]["PasoModelo"] | components["schemas"]["PasoHerramientaPublicado"])[];
+            steps: (components["schemas"]["ModelStep"] | components["schemas"]["PublishedToolStep"])[];
             /** @description `null` mientras `status` no sea `done`. */
             result?: components["schemas"]["ChatOutcome"] | null;
             /** @description La vuelta del modelo en curso, o `null` si no hay ninguna: en cola, con una herramienta o terminada. Con respuestas grabadas, siempre `null`: la respuesta llega de golpe. */
@@ -522,7 +534,7 @@ export interface components {
          * ChatOutcome
          * @description Cómo acabó una conversación, sin los pasos, que van en `ChatJob.steps`.
          *
-         *     `status` distingue cuatro finales (`agent/traza.py`): `answered`,
+         *     `status` distingue cuatro finales (`agent/trace.py`): `answered`,
          *     `empty_answer` y `max_rounds` tienen pasos que enseñar aunque no haya texto
          *     (R6.13); `failed` trae en `detail` una frase que se puede publicar.
          */
@@ -559,7 +571,7 @@ export interface components {
              * History
              * @description Los turnos anteriores, del más antiguo al más reciente, sólo con su texto. El rol es `user` o `assistant`: el de sistema lo pone el servidor, y un cliente no puede colar otro. Los del asistente pueden llevar en `tools` los nombres de las herramientas que usaron (como mucho 14), sin sus resultados. Tiene un tope en caracteres, texto y nombres, que da la configuración; por encima, 422, y hay que quitar los turnos más antiguos.
              */
-            history?: components["schemas"]["Turno"][];
+            history?: components["schemas"]["Turn"][];
         };
         /**
          * ChatStatus
@@ -595,18 +607,6 @@ export interface components {
              * @description Señales que han contribuido a este veredicto.
              */
             contributing?: string[];
-        };
-        /** Disponibilidad */
-        Disponibilidad: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "not_configured" | "unreachable" | "model_missing" | "available";
-            /** Detail */
-            detail: string;
-            /** Model */
-            model?: string | null;
         };
         /**
          * ExecuteRequest
@@ -669,29 +669,30 @@ export interface components {
          * @enum {string}
          */
         ExecuteStatus: "ok" | "error";
-        /**
-         * FichaLLM
-         * @description La ficha del modelo de lenguaje. No tiene dimensión: no es una señal.
-         */
-        FichaLLM: {
-            /** Model Id */
-            model_id: string;
-            /** Name */
-            name: string;
-            /** Task */
-            task: string;
-            /**
-             * Type
-             * @constant
-             */
-            type: "opaque";
-            /** Limitations */
-            limitations: string[];
-        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * Health
+         * @description Estado agregado del sistema y de cada integración por separado.
+         *
+         *     Se devuelven las dos cosas a propósito: el agregado sirve para un semáforo,
+         *     pero sin el detalle por integración no se puede saber **cuál** falla.
+         */
+        Health: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded" | "down";
+            /** Timestamp */
+            timestamp: string;
+            /** Integrations */
+            integrations: {
+                [key: string]: components["schemas"]["Probe"];
+            };
         };
         /**
          * HistoryEntry
@@ -773,21 +774,23 @@ export interface components {
             retention: components["schemas"]["RetentionPolicy"];
         };
         /**
-         * InfoGrabacion
-         * @description Lo que la pantalla necesita para decir que las respuestas son grabadas.
-         *
-         *     Va al contrato de `GET /agent`, así que las claves van en inglés.
+         * LLMCard
+         * @description La ficha del modelo de lenguaje. No tiene dimensión: no es una señal.
          */
-        InfoGrabacion: {
-            /** Model */
-            model: string;
+        LLMCard: {
+            /** Model Id */
+            model_id: string;
+            /** Name */
+            name: string;
+            /** Task */
+            task: string;
             /**
-             * Recorded At
-             * Format: date
+             * Type
+             * @constant
              */
-            recorded_at: string;
-            /** Commit */
-            commit: string;
+            type: "opaque";
+            /** Limitations */
+            limitations: string[];
         };
         /**
          * LiveRound
@@ -813,7 +816,7 @@ export interface components {
             thinking_tokens: number;
         };
         /**
-         * Medidas
+         * Metrics
          * @description Lo que el propio servidor dice que costó una respuesta.
          *
          *     `prompt_tokens` es lo que el servidor EVALUÓ del prompt en esta llamada. Con
@@ -823,7 +826,7 @@ export interface components {
          *     una vuelta anterior (medido en #188: la misma petición dos veces, el mismo
          *     recuento), así que sirve como tamaño de la ventana.
          */
-        Medidas: {
+        Metrics: {
             /** Prompt Tokens */
             prompt_tokens: number | null;
             /** Output Tokens */
@@ -832,6 +835,24 @@ export interface components {
             load_s: number;
             /** Total S */
             total_s: number;
+        };
+        /**
+         * ModelStep
+         * @description Una vuelta del modelo: lo que escribió, qué pidió y lo que costó.
+         */
+        ModelStep: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "model";
+            /** Round */
+            round: number;
+            /** Content */
+            content: string;
+            /** Tool Calls */
+            tool_calls: string[];
+            metrics: components["schemas"]["Metrics"];
         };
         /**
          * Origin
@@ -850,7 +871,17 @@ export interface components {
          */
         OverallVerdict: "deceptive" | "stylistic_clickbait" | "factual" | "ambiguous" | "no_data";
         /**
-         * PasoHerramientaPublicado
+         * Probe
+         * @description Resultado de sondear una integración.
+         */
+        Probe: {
+            /** Reachable */
+            reachable: boolean;
+            /** Error */
+            error: string | null;
+        };
+        /**
+         * PublishedToolStep
          * @description Una herramienta de la traza, tal como la publica la API.
          *
          *     Es el paso del agente, sin copiarlo, más `signal`: si la herramienta es una
@@ -859,7 +890,7 @@ export interface components {
          *     (#191). La regla del voto se queda en `analysis/`; el agente no la conoce y
          *     la interfaz no la repite.
          */
-        PasoHerramientaPublicado: {
+        PublishedToolStep: {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -889,22 +920,21 @@ export interface components {
             signal: components["schemas"]["SignalResult"] | null;
         };
         /**
-         * PasoModelo
-         * @description Una vuelta del modelo: lo que escribió, qué pidió y lo que costó.
+         * RecordingInfo
+         * @description Lo que la pantalla necesita para decir que las respuestas son grabadas.
+         *
+         *     Va al contrato de `GET /agent`, así que las claves van en inglés.
          */
-        PasoModelo: {
+        RecordingInfo: {
+            /** Model */
+            model: string;
             /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
+             * Recorded At
+             * Format: date
              */
-            kind: "model";
-            /** Round */
-            round: number;
-            /** Content */
-            content: string;
-            /** Tool Calls */
-            tool_calls: string[];
-            metrics: components["schemas"]["Medidas"];
+            recorded_at: string;
+            /** Commit */
+            commit: string;
         };
         /**
          * RetentionPolicy
@@ -935,26 +965,6 @@ export interface components {
              * @description Días conservados. 0 = sin límite.
              */
             max_days: number;
-        };
-        /**
-         * Salud
-         * @description Estado agregado del sistema y de cada integración por separado.
-         *
-         *     Se devuelven las dos cosas a propósito: el agregado sirve para un semáforo,
-         *     pero sin el detalle por integración no se puede saber **cuál** falla.
-         */
-        Salud: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "ok" | "degraded" | "down";
-            /** Timestamp */
-            timestamp: string;
-            /** Integrations */
-            integrations: {
-                [key: string]: components["schemas"]["Sonda"];
-            };
         };
         /**
          * ServerInfo
@@ -1043,16 +1053,6 @@ export interface components {
          * @enum {string}
          */
         SignalType: "interpretable" | "hybrid" | "opaque";
-        /**
-         * Sonda
-         * @description Resultado de sondear una integración.
-         */
-        Sonda: {
-            /** Reachable */
-            reachable: boolean;
-            /** Error */
-            error: string | null;
-        };
         /**
          * ToolInfo
          * @description Una herramienta del catálogo, con su procedencia y sus metadatos.
@@ -1144,7 +1144,7 @@ export interface components {
             language: "en" | "es" | "und";
         };
         /**
-         * Turno
+         * Turn
          * @description Un turno anterior de la conversación, sólo con su texto.
          *
          *     Sin los resultados de las herramientas: la ventana era de 8.192 tokens y el
@@ -1157,7 +1157,7 @@ export interface components {
          *     ninguna llamada delante y las imitaba: traía una noticia y narraba un
          *     análisis inventado, con cifras, sin llamar a ninguna señal.
          */
-        Turno: {
+        Turn: {
             /**
              * Role
              * @enum {string}
@@ -1182,10 +1182,10 @@ export interface components {
             ctx?: Record<string, never>;
         };
         /**
-         * Etiqueta
+         * Label
          * @description Salida de un clasificador: la etiqueta ganadora y su confianza.
          */
-        Etiqueta: {
+        Label: {
             /** Label */
             label: string;
             /** Score */
@@ -1197,10 +1197,10 @@ export interface components {
             language: "en" | "es" | "und";
         };
         /**
-         * Pista
+         * Cue
          * @description Una marca léxica encontrada en el titular, y dónde aparece.
          */
-        Pista: {
+        Cue: {
             /** Category */
             category: string;
             /** Cue */
@@ -1209,14 +1209,14 @@ export interface components {
             span: number[];
         };
         /**
-         * SalidaLexica
+         * LexicalOutput
          * @description Salida del detector por reglas. La evidencia ES la explicación (R3.8).
          *
          *     Lleva el ``threshold`` —cuántas pistas hacen falta— desde #93, cuando pasó a
          *     configurarse: sin él, la interfaz tendría que dar por hecho que basta una, y
          *     con otro umbral diría algo falso junto a las mismas pistas.
          */
-        SalidaLexica: {
+        LexicalOutput: {
             /** Score */
             score: number;
             /** Is Clickbait */
@@ -1224,7 +1224,7 @@ export interface components {
             /** Threshold */
             threshold: number;
             /** Matches */
-            matches: components["schemas"]["Pista"][];
+            matches: components["schemas"]["Cue"][];
             /** Headline */
             headline: string;
             /**
@@ -1234,7 +1234,7 @@ export interface components {
             language: "en" | "es" | "und";
         };
         /**
-         * SalidaLineal
+         * LinearOutput
          * @description Salida del modelo lineal interpretable.
          *
          *     ``top_cues`` empareja cada cue con su contribución al veredicto (peso ×
@@ -1243,7 +1243,7 @@ export interface components {
          *     Lleva el ``threshold`` desde #231, cuando dejó de ser 0,5: sin él, quien
          *     leyera «probabilidad 0,41» junto a «clickbait» pensaría que no cuadra.
          */
-        SalidaLineal: {
+        LinearOutput: {
             /** Is Clickbait */
             is_clickbait: boolean;
             /** Probability */
@@ -1264,7 +1264,7 @@ export interface components {
             language: "en" | "es" | "und";
         };
         /**
-         * SalidaIncoherencia
+         * IncoherenceOutput
          * @description Salida del contraste titular↔cuerpo.
          *
          *     Devuelve los textos comparados además de la similitud: sin ellos, el
@@ -1275,7 +1275,7 @@ export interface components {
          *     que creerse. Es la única señal híbrida —decisión transparente sobre un rasgo
          *     opaco—, así que enseñar el corte no es un adorno, es la mitad de su tesis.
          */
-        SalidaIncoherencia: {
+        IncoherenceOutput: {
             /** Similarity */
             similarity: number;
             /** Incoherent */
@@ -1542,7 +1542,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Salud"];
+                    "application/json": components["schemas"]["Health"];
                 };
             };
             /** @description Se superó el límite de peticiones. La cabecera `Retry-After` dice cuántos segundos esperar. */

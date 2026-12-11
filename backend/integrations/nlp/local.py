@@ -1,13 +1,13 @@
 """Backend NLP local: `transformers` en el propio proceso (`LocalNLPClient`).
 
-Implementa `NLPBackend` con `pipeline()`, cacheado por `(tarea, modelo)` y
+Implementa `NLPBackend` con `pipeline()`, cacheado por `(task, model)` y
 cargado la primera vez que se pide, o al arrancar con `preheat_models` (#125),
 y una sola vez aunque lo pidan dos hilos a la vez (#267).
 Corre en CPU: no pasa `device`, y la imagen lleva torch sin CUDA (#162).
 
 Lo que falla sin ser una avería se dice con claridad (#158, #162): que falte
 torch, o que un modelo no esté descargado con la descarga desactivada. El resto
-se registra entero y sale con la frase pública de `core/errores.py` (#89).
+se registra entero y sale con la frase pública de `core/errors.py` (#89).
 """
 
 import asyncio
@@ -18,13 +18,13 @@ from typing import Any
 
 import structlog
 
-from backend.core.errores import mensaje_publico
+from backend.core.errors import public_message
 from backend.core.models import ToolResult
 from backend.integrations.nlp.base import NLPBackend
-from backend.integrations.nlp.dependencias import (
-    FaltaDependencia,
-    motivo_si_falta,
-    motivo_si_falta_modelo,
+from backend.integrations.nlp.dependencies import (
+    MissingDependency,
+    reason_if_missing,
+    reason_if_model_missing,
 )
 
 # Lo que devuelve `transformers.pipeline`: algo que se llama con un texto y
@@ -45,10 +45,10 @@ log = structlog.get_logger()
 # basta, porque hay tokenizadores que no declaran su tope de verdad
 # (`spikes/recorte_512.py`). Los cuatro modelos que pasan por aquí admiten 512,
 # y con menos piezas la salida no cambia. El zero-shot recorta por su cuenta.
-MAX_PIEZAS = 512
+MAX_PIECES = 512
 
 
-def _fallo(tarea: str, model: str, error: Exception) -> ToolResult:
+def _failure(task: str, model: str, error: Exception) -> ToolResult:
     """Registra el fallo entero y devuelve lo único que puede salir fuera (#89).
 
     El texto de `transformers` o de torch puede traer rutas del contenedor y
@@ -58,13 +58,13 @@ def _fallo(tarea: str, model: str, error: Exception) -> ToolResult:
     """
     log.warning(
         "nlp.local.fallo",
-        tarea=tarea,
+        tarea=task,
         modelo=model,
         tipo=type(error).__name__,
         detalle=str(error),
         traza="".join(traceback.format_exception(error)),
     )
-    return ToolResult.fail(f"El modelo `{model}` {mensaje_publico(error)}.")
+    return ToolResult.fail(f"El modelo `{model}` {public_message(error)}.")
 
 
 class LocalNLPClient(NLPBackend):
@@ -73,7 +73,7 @@ class LocalNLPClient(NLPBackend):
 
         self._pipelines: dict[tuple[str, str], Pipeline] = {}
         # Uno por instancia, como la caché que protege (#267).
-        self._carga = threading.Lock()
+        self._load_lock = threading.Lock()
 
     # Para devolver
 
@@ -85,8 +85,8 @@ class LocalNLPClient(NLPBackend):
         # pruebas que no van de esto. Dentro del cargador, quien lo sustituye no
         # la ve, y quien va a cargar de verdad sí. En local no se veía: el
         # entorno de desarrollo sí tiene torch.
-        if motivo := motivo_si_falta("torch"):
-            raise FaltaDependencia(motivo)
+        if reason := reason_if_missing("torch"):
+            raise MissingDependency(reason)
 
         key = (task, model)
         if key in self._pipelines:
@@ -96,7 +96,7 @@ class LocalNLPClient(NLPBackend):
         # MCP precalienta en un hilo mientras ya atiende, y una llamada que
         # llegue a mitad de una carga tiene que esperarla, no repetirla. Un
         # modelo ya cargado se devuelve arriba, sin esperar a nadie.
-        with self._carga:
+        with self._load_lock:
             if key not in self._pipelines:
                 from transformers import pipeline
 
@@ -110,8 +110,8 @@ class LocalNLPClient(NLPBackend):
                     # Un modelo que no se puede descargar porque la descarga está
                     # desactivada es un estado normal de la imagen (#162), no un
                     # fallo. Cualquier otro `OSError` sigue su camino.
-                    if motivo := motivo_si_falta_modelo(model, error):
-                        raise FaltaDependencia(motivo) from error
+                    if reason := reason_if_model_missing(model, error):
+                        raise MissingDependency(reason) from error
                     raise
                 self._pipelines[key] = pipe
 
@@ -125,19 +125,19 @@ class LocalNLPClient(NLPBackend):
         try:
             pipe = self._get_pipeline("text-classification", model)
             result = await asyncio.to_thread(
-                pipe, text, truncation=True, max_length=MAX_PIEZAS
+                pipe, text, truncation=True, max_length=MAX_PIECES
             )  # Usamos thread ya que es una accion bloqueante
             # (func, *args)
 
             # El modelo termina
 
             return ToolResult.ok(result[0])
-        except FaltaDependencia as falta:
+        except MissingDependency as missing:
             # Su mensaje ya está redactado para quien mira: envolverlo en «Error
             # inesperado» sería justo lo que se vino a arreglar.
-            return ToolResult.fail(str(falta))
+            return ToolResult.fail(str(missing))
         except Exception as error:
-            return _fallo("text-classification", model, error)
+            return _failure("text-classification", model, error)
 
     async def zero_shot(self, text: str, model: str, labels: list[str]) -> ToolResult:
         try:
@@ -159,7 +159,7 @@ class LocalNLPClient(NLPBackend):
             )  # candidate_labels NO es posicional, tiene que declararse
             result = {"label": output["labels"][0], "score": output["scores"][0]}
             return ToolResult.ok(result)  # Etiqueta, valor (ganadores)
-        except FaltaDependencia as falta:
-            return ToolResult.fail(str(falta))
+        except MissingDependency as missing:
+            return ToolResult.fail(str(missing))
         except Exception as error:
-            return _fallo("zero-shot-classification", model, error)
+            return _failure("zero-shot-classification", model, error)

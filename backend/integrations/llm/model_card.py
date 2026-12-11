@@ -3,7 +3,7 @@
 Como las de las señales (`nlp/model_cards.py`), dice qué es el modelo, de qué
 tipo, y sus limitaciones MEDIDAS, cada una con la issue o la PR donde se midió.
 Y como allí, las medidas son de UN modelo: si se configura otro,
-`factory.ficha_efectiva` publica el configurado y deja de publicarlas (#119).
+`factory.effective_card` publica el configurado y deja de publicarlas (#119).
 
 La tarea dice ya que el veredicto no es suyo (R13.4), porque eso describe el
 HUECO que ocupa el modelo en el sistema, no al modelo: sobrevive a cambiarlo.
@@ -12,7 +12,7 @@ HUECO que ocupa el modelo en el sistema, no al modelo: sobrevive a cambiarlo.
 from typing import Literal, TypedDict
 
 
-class FichaLLM(TypedDict):
+class LLMCard(TypedDict):
     """La ficha del modelo de lenguaje. No tiene dimensión: no es una señal."""
 
     model_id: str
@@ -22,7 +22,7 @@ class FichaLLM(TypedDict):
     limitations: list[str]
 
 
-FICHA: FichaLLM = {
+CARD: LLMCard = {
     "model_id": "qwen3.5:27b",
     "name": "Qwen 3.5, 27B, servido por Ollama",
     "task": "Entiende la consulta, elige qué herramientas usar y narra lo que devuelven. No emite el veredicto: sale de las herramientas, y las tarjetas se pintan con su resultado, no con el texto del modelo (R13.4).",

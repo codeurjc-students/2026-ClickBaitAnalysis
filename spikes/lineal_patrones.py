@@ -101,10 +101,10 @@ from sklearn.feature_extraction.text import TfidfVectorizer  # noqa: E402
 from sklearn.linear_model import LogisticRegression  # noqa: E402
 from sklearn.metrics import f1_score  # noqa: E402
 
-from backend.evaluation.eval_lineal_es import cargar  # noqa: E402
-from backend.evaluation.eval_reentreno import (  # noqa: E402
-    diferencia_con_intervalo,
-    titulares_y_etiquetas,
+from backend.evaluation.eval_linear_es import load  # noqa: E402
+from backend.evaluation.eval_retraining import (  # noqa: E402
+    difference_with_interval,
+    headlines_and_labels,
 )
 from backend.integrations.nlp import lexical, linear  # noqa: E402
 
@@ -176,8 +176,8 @@ F1_PUBLICADO = {"Chakraborty dev": 0.962, "webis_dev": 0.535, "TA1C validation":
 
 def _limpio(titular: str) -> str:
     """El titular sin enlaces, menciones ni `RT`, como lo ve `linear.rasgos`."""
-    return linear.RETUIT.sub(
-        " ", linear.MENCION.sub(" ", linear.ENLACE.sub(" ", titular))
+    return linear.RETWEET.sub(
+        " ", linear.MENTION.sub(" ", linear.LINK.sub(" ", titular))
     )
 
 
@@ -195,16 +195,16 @@ def entrenar(pares: list[tuple[str, int]], quitar: frozenset[str] = frozenset())
     """La receta de producción (F3), sin los rasgos de `quitar`."""
 
     def analizador(titular: str) -> list[str]:
-        return [rasgo for rasgo in linear.rasgos(titular) if rasgo not in quitar]
+        return [rasgo for rasgo in linear.features(titular) if rasgo not in quitar]
 
-    titulares, etiquetas = titulares_y_etiquetas(pares)
+    titulares, etiquetas = headlines_and_labels(pares)
     vectorizador = TfidfVectorizer(analyzer=analizador, min_df=2)
     matriz = vectorizador.fit_transform(titulares)
     return vectorizador, LogisticRegression(max_iter=1000).fit(matriz, etiquetas)
 
 
 def votos(vectorizador, modelo, pares: list[tuple[str, int]]) -> list[int]:
-    titulares, _ = titulares_y_etiquetas(pares)
+    titulares, _ = headlines_and_labels(pares)
     probabilidades = modelo.predict_proba(vectorizador.transform(titulares))[:, 1]
     return [int(probabilidad >= UMBRAL) for probabilidad in probabilidades]
 
@@ -221,7 +221,7 @@ def recuento(datos: dict) -> None:
     print(f"  {'corpus':12} {'patrón':17} {'con él: n · clickbait':>24} {'sin él: n · clickbait':>24}")
     for corpus, clave in ENTRENAMIENTOS.items():
         pares = datos[clave]
-        rasgos = [set(linear.rasgos(titular)) for titular, _ in pares]
+        rasgos = [set(linear.features(titular)) for titular, _ in pares]
         for patron in PATRONES:
             con = [par for par, suyos in zip(pares, rasgos, strict=True) if patron in suyos]
             sin = [par for par, suyos in zip(pares, rasgos, strict=True) if patron not in suyos]
@@ -241,7 +241,7 @@ def hipotesis_pregunta(datos: dict) -> None:
         repartidos: dict[str, list] = {grupo: [] for grupo in grupos}
         for par in datos[clave]:
             titular = par[0]
-            rasgos = set(linear.rasgos(titular))
+            rasgos = set(linear.features(titular))
             pregunta = "<question>" in rasgos
             interrogativa = bool(rasgos & INTERROGATIVAS)
             if pregunta and interrogativa:
@@ -267,7 +267,7 @@ def hipotesis_pregunta(datos: dict) -> None:
             con_cierre = [
                 titular
                 for titular in empiezan
-                if "<question>" in linear.rasgos(titular)
+                if "<question>" in linear.features(titular)
             ]
             print(
                 f"  {corpus:12} {clase:13} {len(empiezan):>6} empiezan así · "
@@ -356,7 +356,7 @@ def sin_patron(datos: dict) -> None:
     print("  el bilingüe entero: ", end="")
     for nombre, clave in DEVS.items():
         predichas = votos(vectorizador, modelo, datos[clave])
-        _, etiquetas = titulares_y_etiquetas(datos[clave])
+        _, etiquetas = headlines_and_labels(datos[clave])
         base[nombre] = predichas
         f1 = f1_score(etiquetas, predichas)
         print(f"{nombre} {f1:.3f}   ", end="")
@@ -369,8 +369,8 @@ def sin_patron(datos: dict) -> None:
         vectorizador, modelo = entrenar(pares, frozenset({patron}))
         for nombre, clave in DEVS.items():
             predichas = votos(vectorizador, modelo, datos[clave])
-            _, etiquetas = titulares_y_etiquetas(datos[clave])
-            diferencia, bajo, alto = diferencia_con_intervalo(
+            _, etiquetas = headlines_and_labels(datos[clave])
+            diferencia, bajo, alto = difference_with_interval(
                 etiquetas, predichas, base[nombre]
             )
             print(
@@ -381,7 +381,7 @@ def sin_patron(datos: dict) -> None:
 
 
 def main() -> None:
-    datos = cargar()
+    datos = load()
     recuento(datos)
     hipotesis_pregunta(datos)
     hipotesis_elipsis(datos)

@@ -31,7 +31,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from backend.analysis.orchestrator import senal_de  # noqa: E402
+from backend.analysis.orchestrator import signal_from  # noqa: E402
 
 DATOS = RAIZ / "spikes" / "fidelidad"
 FICHEROS = ["corpus.json", *sorted(p.name for p in DATOS.glob("comparacion-*.json"))]
@@ -44,7 +44,7 @@ def _como_la_api(paso: dict) -> dict:
     """El paso tal como lo publica `GET /chat/{id}` (`api/chat.py`, `_publicar`)."""
     if paso["kind"] == "model":
         return paso
-    senal = senal_de(paso["name"], paso["data"]) if paso["status"] == "ok" else None
+    senal = signal_from(paso["name"], paso["data"]) if paso["status"] == "ok" else None
     return {**paso, "signal": senal.model_dump(mode="json") if senal else None}
 
 

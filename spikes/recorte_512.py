@@ -52,9 +52,9 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from backend.core.idioma import ESPANOL, INGLES  # noqa: E402
+from backend.core.language import SPANISH, ENGLISH  # noqa: E402
 from backend.integrations.nlp.factory import get_model_id  # noqa: E402
-from backend.integrations.nlp.local import MAX_PIEZAS, LocalNLPClient  # noqa: E402
+from backend.integrations.nlp.local import MAX_PIECES, LocalNLPClient  # noqa: E402
 from spikes.ejemplos_formulario import ajustes_puestos  # noqa: E402
 
 # Sin los avisos del registro: lo que interesa de `classify` sale en su resultado.
@@ -64,12 +64,12 @@ TAREA = "text-classification"
 SENALES = ("detect_clickbait", "analyze_sentiment")
 # Unos 3.000 caracteres, como las entradillas más largas de NewsData (3.271).
 LARGOS = {
-    INGLES: "You won't believe what happened next. " * 80,
-    ESPANOL: "No vas a creer lo que pasó después. " * 80,
+    ENGLISH: "You won't believe what happened next. " * 80,
+    SPANISH: "No vas a creer lo que pasó después. " * 80,
 }
 CORTOS = {
-    INGLES: "You Won't Believe What This Dog Did Next",
-    ESPANOL: "No vas a creer lo que hizo este perro",
+    ENGLISH: "You Won't Believe What This Dog Did Next",
+    SPANISH: "No vas a creer lo que hizo este perro",
 }
 
 
@@ -108,20 +108,20 @@ def condiciones() -> str:
     return (
         f"== {commit}{' con cambios en backend/' if cambios else ''}, torch "
         f"{torch.__version__}, transformers {transformers.__version__}, en CPU "
-        f"y sin red; MAX_PIEZAS {MAX_PIEZAS}"
+        f"y sin red; MAX_PIEZAS {MAX_PIECES}"
     )
 
 
 async def main() -> None:
     cliente = LocalNLPClient()
-    for idioma in (INGLES, ESPANOL):
+    for idioma in (ENGLISH, SPANISH):
         largo, corto = LARGOS[idioma], CORTOS[idioma]
         for senal in SENALES:
             modelo = get_model_id(senal, idioma)
             pipe = cliente._get_pipeline(TAREA, modelo)
             piezas = len(pipe.tokenizer(largo)["input_ids"])
             servido = await cliente.classify(largo, modelo)
-            igual = pipe(corto) == pipe(corto, truncation=True, max_length=MAX_PIEZAS)
+            igual = pipe(corto) == pipe(corto, truncation=True, max_length=MAX_PIECES)
             print(f"\n-- {senal} ({idioma}): {modelo}")
             print(
                 f"   tope del tokenizador {pipe.tokenizer.model_max_length:g}; "
@@ -131,7 +131,7 @@ async def main() -> None:
             print(f"   truncation=True:   {_intento(pipe, largo, truncation=True)}")
             print(
                 "   y max_length:      "
-                f"{_intento(pipe, largo, truncation=True, max_length=MAX_PIEZAS)}"
+                f"{_intento(pipe, largo, truncation=True, max_length=MAX_PIECES)}"
             )
             print(
                 "   classify:          "

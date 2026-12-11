@@ -29,20 +29,20 @@ def tool():
     mcp = FastMCP("test")
     analysis_tool.register(mcp)
 
-    async def buscar():
+    async def search():
         return next(t for t in await mcp.list_tools() if t.name == "analyze_headline")
 
-    return asyncio.run(buscar())
+    return asyncio.run(search())
 
 
-def test_la_orquestacion_se_expone_como_herramienta(tool):
+def test_the_orchestration_is_exposed_as_a_tool(tool):
     """El punto entero de #107: sin esto el servidor MCP ofrece las cinco señales
     sueltas y nada que las contraste, así que un agente no puede reproducir el
     veredicto del formulario."""
     assert tool.name == "analyze_headline"
 
 
-def test_declara_su_contrato_de_salida(tool):
+def test_declares_its_output_contract(tool):
     """MCP sólo publica `outputSchema` si el tipo de retorno está DECLARADO — con
     `-> dict` no publica nada (#100). Aquí se devuelve un modelo Pydantic, que
     además resuelve los tipos anidados en `$defs`: el LLM ve los valores
@@ -58,11 +58,11 @@ def test_declara_su_contrato_de_salida(tool):
     }
     # Los tipos anidados llegan resueltos, no como referencias opacas.
     assert "OverallVerdict" in tool.outputSchema["$defs"]
-    admitidos = tool.outputSchema["$defs"]["OverallVerdict"]["enum"]
-    assert set(admitidos) == {v.value for v in OverallVerdict}
+    allowed = tool.outputSchema["$defs"]["OverallVerdict"]["enum"]
+    assert set(allowed) == {v.value for v in OverallVerdict}
 
 
-def test_no_se_presenta_como_una_senal_mas(tool):
+def test_is_not_presented_as_one_more_signal(tool):
     """Categoría propia a propósito. Mezclarla con «Señales de análisis»
     invitaría al modelo a elegir entre ella y las cinco como si fueran
     alternativas del mismo tipo, cuando es la que las contrasta."""
@@ -72,22 +72,22 @@ def test_no_se_presenta_como_una_senal_mas(tool):
     assert tool.meta["integration"] is None
 
 
-def test_el_cuerpo_es_opcional(tool):
+def test_the_body_is_optional(tool):
     """Sin cuerpo no se puede evaluar el engaño, pero el análisis sigue siendo
     válido: la señal queda en `not_applicable` y las demás votan igual."""
-    requeridos = tool.inputSchema.get("required", [])
-    assert "headline" in requeridos
-    assert "content" not in requeridos
+    required = tool.inputSchema.get("required", [])
+    assert "headline" in required
+    assert "content" not in required
 
 
 @pytest.mark.asyncio
-async def test_un_cuerpo_none_llega_como_ausencia(monkeypatch):
+async def test_a_none_body_arrives_as_absence(monkeypatch):
     """#197, por la vía del agente: el modelo mandó `content="None"`, y la
     herramienta lo pasaba tal cual como el cuerpo de la noticia."""
-    recibido = {}
+    received = {}
 
-    async def falso_analyze(request):
-        recibido["request"] = request
+    async def fake_analyze(request):
+        received["request"] = request
         return AnalyzeResponse(
             headline=request.headline,
             content=request.content,
@@ -97,7 +97,7 @@ async def test_un_cuerpo_none_llega_como_ausencia(monkeypatch):
             verdict=OverallVerdict.NO_DATA,
         )
 
-    monkeypatch.setattr(analysis_tool, "analyze", falso_analyze)
+    monkeypatch.setattr(analysis_tool, "analyze", fake_analyze)
     mcp = FastMCP("test")
     analysis_tool.register(mcp)
 
@@ -105,10 +105,10 @@ async def test_un_cuerpo_none_llega_como_ausencia(monkeypatch):
         "analyze_headline", {"headline": "Un titular", "content": "None"}
     )
 
-    assert recibido["request"].content is None
+    assert received["request"].content is None
 
 
-def test_las_dos_fachadas_comparten_implementacion():
+def test_both_facades_share_the_implementation():
     """La garantía de fondo: que no haya dos jerarquías de veredicto capaces de
     divergir. La tool no reimplementa nada — llama a la misma función que
     `/analyze` y devuelve el mismo tipo."""

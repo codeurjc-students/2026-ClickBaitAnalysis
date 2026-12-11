@@ -22,7 +22,7 @@ from mcp.server.fastmcp import FastMCP
 log = structlog.get_logger()
 
 # Módulo que se espera dentro de cada paquete de integración.
-MODULO_TOOL = "tool"
+TOOL_MODULE = "tool"
 
 
 @dataclass(frozen=True)  # Inmutable
@@ -54,60 +54,60 @@ def discover_and_register(mcp: FastMCP) -> DiscoveryResult:
     if __package__ is None:
         raise RuntimeError("El descubrimiento sólo funciona dentro de un paquete.")
 
-    paquete = importlib.import_module(__package__)
-    registrados: list[str] = []
-    fallidos: dict[str, str] = {}
-    sin_herramientas: list[str] = []
+    package = importlib.import_module(__package__)
+    logged: list[str] = []
+    failed: dict[str, str] = {}
+    tool_less: list[str] = []
 
     # Orden alfabético, no el del sistema de ficheros: el catálogo y los tests
     # dependen de que sea siempre el mismo.
-    nombres = sorted(
-        nombre
-        for _, nombre, es_paquete in pkgutil.iter_modules(paquete.__path__)
-        if es_paquete
+    names = sorted(
+        name
+        for _, name, is_package in pkgutil.iter_modules(package.__path__)
+        if is_package
     )
 
-    for nombre in nombres:
-        ruta_tool = f"{__package__}.{nombre}.{MODULO_TOOL}"
+    for name in names:
+        tool_path = f"{__package__}.{name}.{TOOL_MODULE}"
         try:
             # `find_spec` pregunta si el módulo existe sin ejecutarlo (sí importa
             # el paquete que lo contiene). Distingue «no tiene `tool`», que no es
             # un fallo, de «tiene `tool` y no carga», que sí lo es.
-            tiene_tool = importlib.util.find_spec(ruta_tool) is not None
+            has_tool = importlib.util.find_spec(tool_path) is not None
         except ImportError as exc:  # el propio paquete no se puede importar
-            fallidos[nombre] = f"{type(exc).__name__}: {exc}"
-            log.warning("integracion.omitida", integracion=nombre, motivo=str(exc))
+            failed[name] = f"{type(exc).__name__}: {exc}"
+            log.warning("integracion.omitida", integracion=name, motivo=str(exc))
             continue
-        if not tiene_tool:
-            sin_herramientas.append(nombre)
+        if not has_tool:
+            tool_less.append(name)
             continue
 
         try:
-            modulo = importlib.import_module(ruta_tool)
-            registrar = modulo.register
+            module = importlib.import_module(tool_path)
+            register = module.register
         except (ImportError, AttributeError) as exc:
             # Sin `tool.register` no es una integración registrable: puede ser un
             # paquete de apoyo. Se anota por si es un error, pero no se levanta.
-            fallidos[nombre] = f"{type(exc).__name__}: {exc}"
-            log.warning("integracion.omitida", integracion=nombre, motivo=str(exc))
+            failed[name] = f"{type(exc).__name__}: {exc}"
+            log.warning("integracion.omitida", integracion=name, motivo=str(exc))
             continue
 
         try:
-            registrar(mcp)
+            register(mcp)
         except Exception as exc:
-            fallidos[nombre] = f"{type(exc).__name__}: {exc}"
+            failed[name] = f"{type(exc).__name__}: {exc}"
             log.error(
                 "integracion.fallo",
-                integracion=nombre,
+                integracion=name,
                 motivo=str(exc),
                 traza="".join(traceback.format_exception(exc)),
             )
             continue  # Saltamos, no se detiene
 
-        registrados.append(nombre)
+        logged.append(name)
 
     return DiscoveryResult(
-        registered=tuple(registrados),
-        failed=fallidos,
-        without_tools=tuple(sin_herramientas),
+        registered=tuple(logged),
+        failed=failed,
+        without_tools=tuple(tool_less),
     )

@@ -3,7 +3,7 @@
 
 !requirements.txt
 !backend/
-!docker/hornear_modelos.py
+!docker/bake_models.py
 
 # Dentro de lo abierto, lo que no se sirve.
 **/__pycache__

@@ -14,7 +14,7 @@ Lo que no se deduce de aquí, medido con `spikes/noticias_es.py` (9 oct 2026):
   llenar los 10 (parte `busqueda` del spike). Para analizar titulares es lo
   que interesa: uno que nombre el tema.
 - La misma noticia llega a veces repetida (una pareja en dos de esas seis
-  búsquedas): se queda la primera de cada titular (`_sin_repetidos`).
+  búsquedas): se queda la primera de cada titular (`_without_duplicates`).
 
 - **No se puede elegir la ventana de fechas**: `timeframe` responde 422 en el
   plan gratuito («Access Denied! To use the timeframe parameter, please upgrade
@@ -25,14 +25,14 @@ Lo que no se deduce de aquí, medido con `spikes/noticias_es.py` (9 oct 2026):
   caracteres en lo medido), y `content` no se lee nunca.
 - La fecha (`pubDate`) llega como «2026-10-08 21:51:12», con la zona aparte
   (`pubDateTZ`, siempre «UTC» en lo medido); se pasa a ISO 8601 como las demás
-  fuentes (`_fecha_iso`).
+  fuentes (`_iso_date`).
 - Lo más reciente tiene unas 12 horas, como en GNews.
 - La cuota SÍ sale en las cabeceras: `x-api-limit-remaining` son los créditos
   del día que quedan (200 en el plan gratuito), y `x-ratelimit-limit` el tope
   de 60 peticiones cada 15 minutos (`retry-after` ~900 s). Un 422 no gastó
   crédito.
 - Una clave que no existe da 401, y el cuerpo no la repite.
-- El idioma de cada noticia es el que se pidió (`IDIOMA`, #263), no el
+- El idioma de cada noticia es el que se pidió (`LANGUAGE`, #263), no el
   `language` que trae cada una, que es un nombre («spanish») y no un código: con
   el filtro coinciden. De ahí sale el `lang` de cada titular en la pantalla del
   asistente.
@@ -49,41 +49,41 @@ import httpx
 
 from backend.config.settings import settings
 from backend.core.base_api import BaseAPI
-from backend.core.idioma import ESPANOL
+from backend.core.language import SPANISH
 from backend.core.models import ToolResult
 
 
-def _fecha_iso(fecha: str | None, zona: str | None) -> str | None:
+def _iso_date(date: str | None, zone: str | None) -> str | None:
     """`pubDate` en ISO 8601, como las demás fuentes («2026-10-08T21:51:12Z»).
 
     Con otra zona que «UTC», o con otro formato, se devuelve tal cual: mejor
     una fecha en un formato raro que una mal convertida.
     """
-    if not fecha or zona != "UTC":
-        return fecha
+    if not date or zone != "UTC":
+        return date
     try:
-        convertida = datetime.strptime(fecha, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+        converted = datetime.strptime(date, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
     except ValueError:
-        return fecha
-    return convertida.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return date
+    return converted.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _sin_repetidos(articulos: list[dict]) -> list[dict]:
+def _without_duplicates(articles: list[dict]) -> list[dict]:
     """La primera noticia de cada titular, en el orden en que llegaron.
 
     Las que no traen titular se quedan todas: no hay con qué compararlas. La
     misma regla está en el cliente de GNews.
     """
-    vistos: set[str] = set()
-    unicos = []
-    for articulo in articulos:
-        titulo = articulo["title"]
-        if titulo is not None and titulo in vistos:
+    seen: set[str] = set()
+    unique = []
+    for article in articles:
+        title = article["title"]
+        if title is not None and title in seen:
             continue
-        if titulo is not None:
-            vistos.add(titulo)
-        unicos.append(articulo)
-    return unicos
+        if title is not None:
+            seen.add(title)
+        unique.append(article)
+    return unique
 
 
 class NewsDataAPI(BaseAPI):
@@ -95,11 +95,11 @@ class NewsDataAPI(BaseAPI):
         else None
     )
     API_KEY_PARAM = "apikey"
-    CLAVE = "NEWSDATA_API_KEY"
+    KEY_SETTING = "NEWSDATA_API_KEY"
 
     # El idioma que se pide, y el que se dice de cada noticia (#263): una sola
     # constante, para que no puedan divergir.
-    IDIOMA = ESPANOL
+    LANGUAGE = SPANISH
 
     # 60 peticiones cada 15 minutos, lo que publica `x-ratelimit-limit`.
     RATE_CALLS = 60
@@ -117,7 +117,7 @@ class NewsDataAPI(BaseAPI):
 
         Params enviados:
             - qInTitle: <topic> CONDICIONAL! (no `q`: ver arriba)
-            - language: es (`IDIOMA`)
+            - language: es (`LANGUAGE`)
 
         Sin `size`: el defecto, 10, es el máximo del plan gratuito.
 
@@ -136,7 +136,7 @@ class NewsDataAPI(BaseAPI):
             El error de `make_request`, tal cual, si la petición falla o si
                 falta la clave (sin llamar a la API).
         """
-        params = {"language": self.IDIOMA}
+        params = {"language": self.LANGUAGE}
         if topic:
             params["qInTitle"] = topic
 
@@ -158,20 +158,20 @@ class NewsDataAPI(BaseAPI):
             {
                 "title": article.get("title"),
                 "url": article.get("link"),
-                "date": _fecha_iso(article.get("pubDate"), article.get("pubDateTZ")),
+                "date": _iso_date(article.get("pubDate"), article.get("pubDateTZ")),
                 # Nunca `content`: en el plan gratuito es un aviso, no el texto.
                 "content": article.get("description"),
                 "source": article.get("source_name") or article.get("source_id"),
-                "language": self.IDIOMA,
+                "language": self.LANGUAGE,
             }
             for article in results
         ]
 
-        return ToolResult.ok(_sin_repetidos(articles))
+        return ToolResult.ok(_without_duplicates(articles))
 
     # La cuota la publica la propia API: los créditos del día que quedan. Sólo
     # si son dígitos: se lee DENTRO de `make_request`, y un `int()` que fallara
     # convertiría en un fallo una petición que salió bien.
     def _read_quota(self, response: httpx.Response) -> None:
-        restantes = response.headers.get("x-api-limit-remaining", "")
-        self._remaining = int(restantes) if restantes.isdigit() else None
+        remaining = response.headers.get("x-api-limit-remaining", "")
+        self._remaining = int(remaining) if remaining.isdigit() else None

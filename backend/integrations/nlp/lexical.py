@@ -53,12 +53,12 @@ PATTERNS = {
 }
 
 # Una palabra: dos letras o más, con apóstrofo (desde #69, para que la «I» de
-# «A.I.» no cuente). La usa también el lineal desde #78 (`linear.rasgos`), para
+# «A.I.» no cuente). La usa también el lineal desde #78 (`linear.features`), para
 # que las dos señales partan el titular igual.
 TOKEN = re.compile(r"[\w']{2,}")
 
 # Orden fijo de los cues, que era el de los rasgos del modelo lineal hasta #78:
-# lo usa `evaluation/lineal_pistas.py`, que conserva aquel modelo.
+# lo usa `evaluation/linear_cues.py`, que conserva aquel modelo.
 # No aplica PATTERNS (no se pueden determinar, son reglas)
 
 # Orden alfabético por defecto.

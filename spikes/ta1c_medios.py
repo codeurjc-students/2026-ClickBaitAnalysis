@@ -23,8 +23,8 @@ RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
 from backend.evaluation.ta1c_extract import (  # noqa: E402
-    DESTINO_CUERPOS,
-    DESTINO_TEASERS,
+    BODIES_DESTINATION,
+    TEASERS_DESTINATION,
 )
 
 
@@ -34,7 +34,7 @@ def _leer(ruta: Path) -> list[dict]:
 
 
 def main() -> None:
-    teasers = _leer(DESTINO_TEASERS)
+    teasers = _leer(TEASERS_DESTINATION)
     clickbait = sum(teaser["label"] for teaser in teasers)
     print(
         f"{len(teasers)} teasers · clickbait {clickbait} ({clickbait / len(teasers):.1%})"
@@ -74,7 +74,7 @@ def main() -> None:
             f"clickbait {sum(etiquetas) / len(etiquetas):.1%}"
         )
 
-    cuerpos = _leer(DESTINO_CUERPOS)
+    cuerpos = _leer(BODIES_DESTINATION)
     vacios = {articulo["id"] for articulo in cuerpos if not articulo["cuerpo"].strip()}
     print(f"\n{len(cuerpos)} artículos · {len(vacios)} sin cuerpo")
     for parte in ("train", "validation", "test"):

@@ -109,7 +109,7 @@ def hornear() -> None:
     from huggingface_hub import HfApi
 
     especificacion = importlib.util.spec_from_file_location(
-        "hornear_modelos", RAIZ / "docker" / "hornear_modelos.py"
+        "bake_models", RAIZ / "docker" / "bake_models.py"
     )
     assert especificacion is not None and especificacion.loader is not None
     hornear_modelos = importlib.util.module_from_spec(especificacion)
@@ -117,7 +117,7 @@ def hornear() -> None:
 
     api = HfApi()
     for ficha in _con_modelo():
-        pesos = hornear_modelos.hornear(ficha["model_id"], ficha["revision"], api)
+        pesos = hornear_modelos.bake(ficha["model_id"], ficha["revision"], api)
         referencia = (
             COPIA
             / "hub"

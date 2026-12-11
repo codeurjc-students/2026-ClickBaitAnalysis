@@ -53,22 +53,22 @@ from backend.analysis.domain import (
     SignalStatus,
     SignalType,
 )
-from backend.core.errores import mensaje_publico
-from backend.core.idioma import INGLES, Idioma, detectar
+from backend.core.errors import public_message
+from backend.core.language import ENGLISH, Language, detect_language
 from backend.core.models import ToolResult
 from backend.integrations.nlp import dedicated, lexical, linear
 from backend.integrations.nlp.factory import (
-    IDIOMAS_DE_LAS_SENALES,
-    ficha_efectiva,
+    SIGNAL_LANGUAGES,
+    effective_card,
     get_incoherence_detector,
-    get_invocacion,
+    get_invocation,
     get_model_id,
     get_nlp_backend,
     get_threshold,
     get_top_cues,
-    idiomas_de,
-    motivo_si_el_cuerpo_no_se_compara,
-    motivo_si_no_se_analiza,
+    languages_of,
+    reason_if_body_not_compared,
+    reason_if_not_analyzed,
 )
 
 log = structlog.get_logger()
@@ -84,7 +84,7 @@ log = structlog.get_logger()
 # que el cambio se respeta sin perder la reutilización.
 #
 # De paso desaparece la advertencia que había aquí: como la factoría devuelve
-# siempre el mismo objeto, `precalentar()` calienta por construcción el que va a
+# siempre el mismo objeto, `preheat()` calienta por construcción el que va a
 # usar la petición, en vez de depender de que nadie mueva estas dos líneas.
 
 # Índice de fichas por nombre de tool. Es lo que permite no cablear aquí la
@@ -105,7 +105,7 @@ log = structlog.get_logger()
 # ninguna configuración posterior podía moverla.
 
 
-def _con_cuerpo(content: str | None) -> str:
+def _with_body(content: str | None) -> str:
     """El cuerpo de la noticia, exigiendo que esté.
 
     ``needs_content`` garantiza que las señales que lo requieren no se ejecutan
@@ -124,17 +124,17 @@ def _con_cuerpo(content: str | None) -> str:
     return content
 
 
-def _detectar_clickbait(titular: str, idioma: Idioma) -> Awaitable[ToolResult]:
+def _detect_clickbait(headline: str, language: Language) -> Awaitable[ToolResult]:
     """La señal de clickbait con el modelo y el modo configurados (#159), los
     del idioma del titular (#230).
 
     El modo y las etiquetas se piden a la factoría en cada llamada, como el id:
-    la tabla de abajo se lee al importar. Lo usan el análisis y `precalentar`,
+    la tabla de abajo se lee al importar. Lo usan el análisis y `preheat`,
     para que caliente el mismo modelo, de la misma forma.
     """
-    invocacion = get_invocacion("detect_clickbait", idioma)
+    invocation = get_invocation("detect_clickbait", language)
     return dedicated.detect(
-        get_nlp_backend(), titular, invocacion.id, invocacion.task, invocacion.labels
+        get_nlp_backend(), headline, invocation.id, invocation.task, invocation.labels
     )
 
 
@@ -168,7 +168,7 @@ class _Signal:
     # Recibe el titular, el cuerpo y el idioma del titular (#230): cada señal
     # pide a la factoría su modelo y su umbral EN ESE IDIOMA. La puerta va antes,
     # en `_run_signals`, así que sólo llega aquí un idioma que la señal analiza.
-    run: Callable[[str, str | None, Idioma], Awaitable[ToolResult]]
+    run: Callable[[str, str | None, Language], Awaitable[ToolResult]]
     verdict: Callable[[dict[str, Any]], bool | None]
     needs_content: bool = False
 
@@ -181,7 +181,7 @@ class _Signal:
 _SIGNALS: tuple[_Signal, ...] = (
     _Signal(
         name="detect_clickbait",
-        run=lambda titular, cuerpo, idioma: _detectar_clickbait(titular, idioma),
+        run=lambda headline, body, language: _detect_clickbait(headline, language),
         # VUELVE A VOTAR (#115), después de que #109 se lo quitara. No es una
         # marcha atrás: aquel silencio se declaró condicional en la ficha —
         # «placeholder pendiente de #115»— y esto es la condición cumpliéndose.
@@ -200,7 +200,7 @@ _SIGNALS: tuple[_Signal, ...] = (
         #
         # La etiqueta la normaliza `dedicated`, no esta tabla: el veredicto se
         # lee igual que antes aunque el modelo de debajo hable otro idioma.
-        verdict=lambda datos: datos["label"] == "clickbait",
+        verdict=lambda data: data["label"] == "clickbait",
     ),
     _Signal(
         name="detect_clickbait_lexical",
@@ -208,42 +208,44 @@ _SIGNALS: tuple[_Signal, ...] = (
         # todas igual. El coste del hilo es despreciable frente a la uniformidad.
         #
         # El umbral, de la factoría en cada uso (#93), como el modelo.
-        run=lambda titular, cuerpo, idioma: asyncio.to_thread(
-            lexical.detect, titular, get_threshold("detect_clickbait_lexical", idioma)
+        run=lambda headline, body, language: asyncio.to_thread(
+            lexical.detect,
+            headline,
+            get_threshold("detect_clickbait_lexical", language),
         ),
-        verdict=lambda datos: datos["is_clickbait"],
+        verdict=lambda data: data["is_clickbait"],
     ),
     _Signal(
         name="detect_clickbait_linear",
         # Sin idioma: es bilingüe desde #231, con los mismos pesos para los dos
         # idiomas. Lo que no analiza lo para antes la puerta, por su ficha.
-        run=lambda titular, cuerpo, idioma: asyncio.to_thread(
-            linear.predict, titular, get_top_cues()
+        run=lambda headline, body, language: asyncio.to_thread(
+            linear.predict, headline, get_top_cues()
         ),
-        verdict=lambda datos: datos["is_clickbait"],
+        verdict=lambda data: data["is_clickbait"],
     ),
     _Signal(
         name="detect_clickbait_incoherence",
-        run=lambda titular, cuerpo, idioma: get_incoherence_detector(idioma).detect(
-            titular, _con_cuerpo(cuerpo)
+        run=lambda headline, body, language: get_incoherence_detector(language).detect(
+            headline, _with_body(body)
         ),
-        verdict=lambda datos: datos["incoherent"],
+        verdict=lambda data: data["incoherent"],
         needs_content=True,
     ),
     _Signal(
         name="analyze_sentiment",
-        run=lambda titular, cuerpo, idioma: get_nlp_backend().classify(
-            titular, get_model_id("analyze_sentiment", idioma)
+        run=lambda headline, body, language: get_nlp_backend().classify(
+            headline, get_model_id("analyze_sentiment", language)
         ),
         # El tono se muestra como una señal más pero NO vota: alejarse de la
         # objetividad no es hacer clickbait, y cuánto pesa eso lo juzga quien
         # lee. Devolver None aquí es toda la implementación de esa decisión.
-        verdict=lambda datos: None,
+        verdict=lambda data: None,
     ),
 )
 
 
-async def precalentar() -> dict[str, float]:
+async def preheat() -> dict[str, float]:
     """Carga y ejercita los modelos antes de la primera petición (#125).
 
     Vive aquí y no en la app REST porque ``LocalNLPClient`` cachea sus pipelines
@@ -274,19 +276,19 @@ async def precalentar() -> dict[str, float]:
     Devuelve los tiempos por señal para poder registrarlos, en vez de imprimir
     desde aquí: quien llama decide si eso se loguea y cómo.
 
-    Desde #230, el modelo de cada idioma que analice cada señal (`idiomas_de`,
+    Desde #230, el modelo de cada idioma que analice cada señal (`languages_of`,
     la misma regla que la puerta). Los del inglés conservan su etiqueta de
     siempre, para que los registros de antes se sigan leyendo igual.
     """
     from backend.config.settings import settings
 
-    tiempos: dict[str, float] = {}
-    titular = "Precalentando el modelo"
+    timings: dict[str, float] = {}
+    headline = "Precalentando el modelo"
 
-    async def cronometrar(etiqueta: str, tarea) -> None:
-        inicio = time.perf_counter()
+    async def time_it(label: str, task) -> None:
+        start = time.perf_counter()
         try:
-            resultado = await tarea()
+            result = await task()
         except Exception as exc:
             # Lo que sí puede subir de la tarea, como un error de la factoría.
             # No se propaga: un fallo al calentar no debe impedir que la API
@@ -294,44 +296,40 @@ async def precalentar() -> dict[str, float]:
             # para que sea inconfundible en los logs.
             log.warning(
                 "preheat.failed",
-                signal=etiqueta,
+                signal=label,
                 error=str(exc),
                 traza="".join(traceback.format_exception(exc)),
             )
-            tiempos[etiqueta] = -1.0
+            timings[label] = -1.0
             return
-        if not resultado.success:
+        if not result.success:
             # Un modelo que no carga NO lanza: `classify`, `zero_shot` e
             # `IncoherenceDetector.detect` capturan el fallo y lo devuelven
             # como `ToolResult.fail`, con su traza ya en el registro
             # (`nlp.local.fallo`, `nlp.incoherencia.fallo`), salvo una
-            # `FaltaDependencia`, que no la tiene. Hasta la revisión de antes de
+            # `MissingDependency`, que no la tiene. Hasta la revisión de antes de
             # congelar sólo se miraba la excepción, y un modelo que no cargaba
             # salía con su tiempo, sin `preheat.failed`.
-            log.warning("preheat.failed", signal=etiqueta, error=resultado.error)
-            tiempos[etiqueta] = -1.0
+            log.warning("preheat.failed", signal=label, error=result.error)
+            timings[label] = -1.0
             return
-        tiempos[etiqueta] = time.perf_counter() - inicio
+        timings[label] = time.perf_counter() - start
 
-    por_nombre = {spec.name: spec for spec in _SIGNALS}
+    by_name = {spec.name: spec for spec in _SIGNALS}
 
-    async def calentar(nombre: str, cuerpo: str | None = None) -> None:
+    async def warm_up(name: str, body: str | None = None) -> None:
         """Cada idioma que analiza la señal, con su `run`: el camino de una
         petición. Los del inglés conservan la etiqueta de siempre."""
-        for idioma in idiomas_de(nombre):
-            etiqueta = nombre if idioma == INGLES else f"{nombre} ({idioma})"
-            await cronometrar(
-                etiqueta, partial(por_nombre[nombre].run, titular, cuerpo, idioma)
-            )
+        for language in languages_of(name):
+            label = name if language == ENGLISH else f"{name} ({language})"
+            await time_it(label, partial(by_name[name].run, headline, body, language))
 
     if settings.nlp_backend == "local":
-        await calentar("detect_clickbait")
-        await calentar("analyze_sentiment")
+        await warm_up("detect_clickbait")
+        await warm_up("analyze_sentiment")
 
-    await calentar(
-        "detect_clickbait_incoherence", "Un cuerpo cualquiera para calentar."
-    )
-    return tiempos
+    await warm_up("detect_clickbait_incoherence", "Un cuerpo cualquiera para calentar.")
+    return timings
 
 
 async def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
@@ -347,23 +345,23 @@ async def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
     Por lo demás, sin lógica propia a propósito: cada invariante vive en su
     helper y se puede probar por separado.
     """
-    idioma = detectar(request.headline)
-    idioma_del_cuerpo = detectar(request.content) if request.content else None
+    language = detect_language(request.headline)
+    body_language = detect_language(request.content) if request.content else None
     signals = await _run_signals(
-        request.headline, request.content, idioma, idioma_del_cuerpo
+        request.headline, request.content, language, body_language
     )
     dimensions = _aggregate(signals)
     return AnalyzeResponse(
         headline=request.headline,
         content=request.content,
-        language=idioma,
+        language=language,
         signals=signals,
         dimensions=dimensions,
         verdict=_overall(dimensions),
     )
 
 
-def senal_de(nombre: str, datos: Any) -> SignalResult | None:
+def signal_from(name: str, data: Any) -> SignalResult | None:
     """El `SignalResult` de UNA señal ejecutada fuera del análisis (#191).
 
     El agente llama a veces a una señal suelta —`detect_clickbait_lexical`, sin
@@ -380,24 +378,26 @@ def senal_de(nombre: str, datos: Any) -> SignalResult | None:
     Desde #230 se rotula con la ficha del idioma que dice la propia salida
     (`language`). Una de antes, sin él, se analizó en inglés.
     """
-    spec = next((señal for señal in _SIGNALS if señal.name == nombre), None)
-    if spec is None or not isinstance(datos, dict):
+    spec = next((signal for signal in _SIGNALS if signal.name == name), None)
+    if spec is None or not isinstance(data, dict):
         return None
     try:
-        voto = spec.verdict(datos)
+        vote = spec.verdict(data)
     except (KeyError, TypeError):
-        log.warning("senal_suelta.forma_inesperada", signal=nombre)
+        log.warning("senal_suelta.forma_inesperada", signal=name)
         return None
-    declarado = datos.get("language")
-    idioma = declarado if declarado in IDIOMAS_DE_LAS_SENALES else INGLES
-    return _build(spec, SignalStatus.OK, idioma=idioma, is_clickbait=voto, data=datos)
+    declared = data.get("language")
+    language = declared if declared in SIGNAL_LANGUAGES else ENGLISH
+    return _build(
+        spec, SignalStatus.OK, language=language, is_clickbait=vote, data=data
+    )
 
 
 async def _run_signals(
     headline: str,
     content: str | None,
-    idioma: Idioma,
-    idioma_del_cuerpo: Idioma | None,
+    language: Language,
+    body_language: Language | None,
 ) -> list[SignalResult]:
     """Ejecuta en paralelo las señales aplicables y envuelve cada resultado.
 
@@ -409,45 +409,41 @@ async def _run_signals(
 
     Los dos idiomas son obligatorios, y eso es lo que permite medir:
     `analyze()` pasa los que detecta, y `evaluation/eval_ta1c.py` pasa
-    `INGLES` a propósito, para repetir el punto de partida de #229 —el español
+    `ENGLISH` a propósito, para repetir el punto de partida de #229 —el español
     tratado como inglés—. Con un valor por defecto, quien lo olvidara
-    analizaría en inglés sin saberlo. `idioma_del_cuerpo` es `None` sin cuerpo.
+    analizaría en inglés sin saberlo. `body_language` es `None` sin cuerpo.
     """
     by_name: dict[str, SignalResult] = {}
     pending: list[_Signal] = []
 
     for spec in _SIGNALS:
-        if motivo := motivo_si_no_se_analiza(spec.name, idioma):
+        if reason := reason_if_not_analyzed(spec.name, language):
             by_name[spec.name] = _build(
-                spec, SignalStatus.NOT_APPLICABLE, idioma=idioma, detail=motivo
+                spec, SignalStatus.NOT_APPLICABLE, language=language, detail=reason
             )
         elif spec.needs_content and not (content and content.strip()):
             by_name[spec.name] = _build(
                 spec,
                 SignalStatus.NOT_APPLICABLE,
-                idioma=idioma,
+                language=language,
                 detail="Requiere el cuerpo o teaser de la noticia.",
             )
         elif (
             spec.needs_content
-            and idioma_del_cuerpo
-            and (
-                motivo_del_cuerpo := motivo_si_el_cuerpo_no_se_compara(
-                    idioma_del_cuerpo
-                )
-            )
+            and body_language
+            and (body_reason := reason_if_body_not_compared(body_language))
         ):
             by_name[spec.name] = _build(
                 spec,
                 SignalStatus.NOT_APPLICABLE,
-                idioma=idioma,
-                detail=motivo_del_cuerpo,
+                language=language,
+                detail=body_reason,
             )
         else:
             pending.append(spec)
 
     outcomes = await asyncio.gather(
-        *(_run_one(spec, headline, content, idioma) for spec in pending),
+        *(_run_one(spec, headline, content, language) for spec in pending),
         return_exceptions=True,
     )
 
@@ -474,8 +470,8 @@ async def _run_signals(
             by_name[spec.name] = _build(
                 spec,
                 SignalStatus.ERROR,
-                idioma=idioma,
-                detail=f"La señal {mensaje_publico(outcome)}.",
+                language=language,
+                detail=f"La señal {public_message(outcome)}.",
             )
         else:
             by_name[spec.name] = outcome
@@ -486,7 +482,7 @@ async def _run_signals(
 
 
 async def _run_one(
-    spec: _Signal, headline: str, content: str | None, idioma: Idioma
+    spec: _Signal, headline: str, content: str | None, language: Language
 ) -> SignalResult:
     """Ejecuta UNA señal.
 
@@ -496,23 +492,23 @@ async def _run_one(
     aquí. El IMPREVISTO —la corrutina revienta, o ``spec.verdict`` da KeyError
     porque una tool cambió de formato— sube al ``gather``, que lo aísla.
     """
-    outcome = await spec.run(headline, content, idioma)
+    outcome = await spec.run(headline, content, language)
     if not outcome.has_content():
         return _build(
             spec,
             SignalStatus.ERROR,
-            idioma=idioma,
+            language=language,
             detail=outcome.error or "La señal no devolvió resultado.",
         )
     # Con el idioma en que se analizó, como cada herramienta suelta (#230): los
     # detectores no lo saben, y el contrato publica la misma forma en las dos.
-    datos = {**outcome.unwrap(), "language": idioma}
+    data = {**outcome.unwrap(), "language": language}
     return _build(
         spec,
         SignalStatus.OK,
-        idioma=idioma,
-        is_clickbait=spec.verdict(datos),
-        data=datos,
+        language=language,
+        is_clickbait=spec.verdict(data),
+        data=data,
     )
 
 
@@ -520,7 +516,7 @@ def _build(
     spec: _Signal,
     status: SignalStatus,
     *,
-    idioma: Idioma,
+    language: Language,
     is_clickbait: bool | None = None,
     data: dict[str, Any] | None = None,
     detail: str | None = None,
@@ -534,7 +530,7 @@ def _build(
 
     ``label`` se añadió en #133 por el mismo motivo que ya viajaban los otros dos:
     para que la interfaz no tenga que saber cómo se llama cada señal. Antes lo
-    sabía, en un diccionario propio de ``vocabulario.ts`` que nadie vigilaba —
+    sabía, en un diccionario propio de ``vocabulary.ts`` que nadie vigilaba —
     renombrar una señal aquí no rompía ningún test, sólo hacía que la pantalla
     pintara el id crudo. Es la forma exacta del fallo de #116.
 
@@ -549,8 +545,8 @@ def _build(
     con su ficha inglesa, que dice qué es la señal; su `detail` dice por qué no
     se ejecutó.
     """
-    card = ficha_efectiva(
-        spec.name, idioma if idioma in idiomas_de(spec.name) else INGLES
+    card = effective_card(
+        spec.name, language if language in languages_of(spec.name) else ENGLISH
     )
     return SignalResult(
         name=spec.name,
@@ -617,7 +613,7 @@ def _overall(dimensions: list[DimensionVerdict]) -> OverallVerdict:
     # con las tres señales de forma en «no», `deceptive` acertaba el 13 % (165
     # pares); con la forma dividida, el 68 % (862). La regla se eligió AL VER
     # ese desglose y se validó eligiendo en una mitad y comprobando en la otra
-    # (`evaluation/eval_veredicto.py`). Contra una forma unánime, la
+    # (`evaluation/eval_verdict.py`). Contra una forma unánime, la
     # discrepancia es entre dimensiones: se declara, no se resuelve.
     if deception is not None and deception.is_clickbait:
         if form is not None and form.is_clickbait is False:

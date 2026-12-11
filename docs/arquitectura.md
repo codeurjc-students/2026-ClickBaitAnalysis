@@ -174,7 +174,7 @@ sequenceDiagram
 ```
 
 **Lo primero es el idioma** (#229, #230). `analyze()` detecta el del titular
-y, si hay cuerpo, el del cuerpo, con `core/idioma.py`, que cuenta palabras
+y, si hay cuerpo, el del cuerpo, con `core/language.py`, que cuenta palabras
 funcionales; y la puerta está en `_run_signals`, señal a señal: una señal que
 no analiza el idioma del titular queda en `not_applicable` con el motivo que da
 la factoría, y la incoherencia, además, si el cuerpo está en un idioma que no
@@ -296,7 +296,7 @@ la forma de FastAPI, la que publica el contrato, desde #305.*
 localiza, valida e invoca sin saber que existe HTTP; `api/execute.py` convierte lo
 que devuelve en un código de estado. El motivo no es estética: el agente de R13
 necesita ese mecanismo y no puede importar de una fachada sin que falle
-`tests/test_arquitectura.py`.
+`tests/test_architecture.py`.
 
 Esa frontera explica la última pareja de flechas. Lo que sube del mecanismo son
 **excepciones o un resultado**, no códigos: una excepción interrumpe, un
@@ -379,7 +379,7 @@ total tiene que ser el de lo filtrado, o la interfaz pintaría «1-3 de 500» so
 una lista de tres.
 
 **Las columnas se nombran en vez de usar `SELECT *`.** No es repetición inútil:
-como la capa de arriba construye el modelo con `HistoryEntry(**fila)`, con el
+como la capa de arriba construye el modelo con `HistoryEntry(**row)`, con el
 asterisco sería la forma de la tabla la que decidiría la del contrato — y
 renombrar una columna dejaría su campo a `None` sin un solo error.
 
@@ -419,7 +419,7 @@ classDiagram
         +contributing: str
     }
 
-    class FichaModelo {
+    class ModelCard {
         +signal: str
         +language: en · es
         +model_id: str
@@ -434,10 +434,10 @@ classDiagram
 
     AnalyzeResponse "1" *-- "5" SignalResult
     AnalyzeResponse "1" *-- "0..2" DimensionVerdict
-    SignalResult ..> FichaModelo : de la ficha de su idioma
+    SignalResult ..> ModelCard : de la ficha de su idioma
 
     note for AnalyzeResponse "Otro idioma: und, todas en not_applicable<br/>y verdict no_data."
-    note for FichaModelo "Una por señal e idioma. revision: el commit<br/>de los pesos en el Hub, nulo en el léxico y el lineal."
+    note for ModelCard "Una por señal e idioma. revision: el commit<br/>de los pesos en el Hub, nulo en el léxico y el lineal."
     note for DimensionVerdict "is_clickbait nulo es DISCREPANCIA entre señales.<br/>El tono no vota: nunca tiene dimensión."
 ```
 
@@ -495,7 +495,7 @@ classDiagram
         +contributing: str
     }
 
-    class FichaModelo {
+    class ModelCard {
         +signal: str
         +model_id: str
         +name: str
@@ -506,7 +506,7 @@ classDiagram
 
     AnalyzeResponse "1" *-- "5" SignalResult
     AnalyzeResponse "1" *-- "0..2" DimensionVerdict
-    SignalResult ..> FichaModelo : dimension y type se leen de la ficha
+    SignalResult ..> ModelCard : dimension y type se leen de la ficha
 
     note for SignalResult "data es un diccionario LIBRE. Ningun tipo lo vigila, y de ahi salen los tres huecos de la issue 133."
     note for DimensionVerdict "is_clickbait nulo significa DISCREPANCIA entre senales. Es el resultado, no un hueco."
@@ -522,7 +522,7 @@ queda desfasado y se deja: le falta `label`, que llegó al día siguiente con
 
 ### Hoy, en `v0.8`
 
-*(Sigue valiendo en `v1.0`: comprobado el 22 de noviembre de 2026 sobre `79f029e`. `spikes/imports_entre_capas.py` da los mismos 21 pares de capas que sobre `v0.8.0`, ninguno sin camino en el dibujo. Lo nuevo vive dentro de capas que ya estaban: `grabado.py` en `integrations/llm/` y el prompt `06-dato` en `agent/prompts/`.)*
+*(Sigue valiendo en `v1.0`: comprobado el 22 de noviembre de 2026 sobre `79f029e`. `spikes/imports_entre_capas.py` da los mismos 21 pares de capas que sobre `v0.8.0`, ninguno sin camino en el dibujo. Lo nuevo vive dentro de capas que ya estaban: `recorded.py` en `integrations/llm/` y el prompt `06-dato` en `agent/prompts/`.)*
 
 ```mermaid
 flowchart TD
@@ -543,7 +543,7 @@ flowchart TD
     LLM --> CORE
     LLM -->|"sólo factory.py"| CONF
     CORE -->|"sólo health.py, con tool_meta de metadata.py"| INT
-    EVAL -->|"eval_veredicto y eval_ta1c<br/>pasan los corpus por el análisis"| ANA
+    EVAL -->|"eval_verdict y eval_ta1c<br/>pasan los corpus por el análisis"| ANA
 
     classDef nuevo stroke:#2b8a3e,stroke-width:3px
     class INT,CORE nuevo
@@ -552,9 +552,9 @@ flowchart TD
 
 *En verde, lo que el de `v0.6` no tenía: dos integraciones, `gnews/` y
 `newsdata/` (#235), con el patrón de siempre, `tool.py` y `client.py`;
-`core/idioma.py`, el detector de idioma (#229), que importan `analysis/`,
+`core/language.py`, el detector de idioma (#229), que importan `analysis/`,
 `integrations/nlp/` y `api/`; y la flecha de `evaluation/`, que ahora va a
-`analysis/`: `eval_veredicto` (#124) y `eval_ta1c` (#229) pasan los corpus por
+`analysis/`: `eval_verdict` (#124) y `eval_ta1c` (#229) pasan los corpus por
 el análisis entero. Su camino cubre también lo que `evaluation/` importa de
 `integrations/`, `core/` y `config/`, así que la flecha a `integrations/` del
 de `v0.6` sobra. Con ella, cada import real entre capas sigue cubierto por un
@@ -636,10 +636,10 @@ dos flechas:
   que dice qué es cada señal, y lo que necesita del análisis lo pide por MCP,
   como cualquier otra herramienta. La flecha a `analysis/` es de la API: al
   publicar la traza, le pone a cada paso de señal su `SignalResult` con
-  `senal_de` (issue 191), porque calcularlo en la pantalla habría sido una
+  `signal_from` (issue 191), porque calcularlo en la pantalla habría sido una
   segunda copia de la regla de voto.
 - **Quien cablea el agente es la API**, en `api/chat.py`: monta la
-  `Configuracion` con los ajustes y pide el backend a la factoría de
+  `AgentConfig` con los ajustes y pide el backend a la factoría de
   `integrations/llm/`, que usan también `POST /chat` y `GET /agent` para saber
   si el modelo está y publicar su ficha (issue 189). El agente sólo ve la
   interfaz, `LLMBackend`: ni sabe qué servidor hay detrás ni lee la
@@ -668,7 +668,7 @@ sostiene el diseño es la inversa, y no se dibuja porque no existe:
   es lo que permite probarlos sin montar nada, y lo que hay que preservar al
   parametrizar sus umbrales.
 
-**Las dos las sostiene [`tests/test_arquitectura.py`](../tests/test_arquitectura.py).**
+**Las dos las sostiene [`tests/test_architecture.py`](../tests/test_architecture.py).**
 Parsea el árbol de cada módulo —no hace `grep`, así que un import comentado no lo
 hace fallar— y recorre también los imports dentro de funciones, que es por donde
 se esquivaría la regla sin querer. Al fallar nombra el fichero y el import
@@ -685,7 +685,7 @@ un paquete que no debería hablar con las fachadas. *(En la issue 93 no hizo
 falta: los detectores reciben el umbral de `factory.py`, como el modelo desde la
 119, y la lista quedó igual.)*
 
-La primera lleva además un `assert modulos` delante del recorrido: si la
+La primera lleva además un `assert modules` delante del recorrido: si la
 travesía del árbol se rompiera, la prueba se convertiría en un `assert not []`
 que pasa siempre.
 
@@ -704,15 +704,15 @@ flowchart TD
         %% Explícito a propósito: sin él, Mermaid 11.12 las apila en columna
         %% y hasta la 11.9 las pone en fila. Con él, en fila en todas.
         direction TB
-        ANA["analisis/<br/>AnalisisPage"]
-        ASI["asistente/<br/>AsistentePage<br/>conversacion"]
-        HIS["historial/<br/>HistorialPage"]
-        SIS["sistema/<br/>SistemaPage<br/>EsquemaForm · campos"]
+        ANA["analysis/<br/>AnalysisPage"]
+        ASI["assistant/<br/>AssistantPage<br/>conversation"]
+        HIS["history/<br/>HistoryPage"]
+        SIS["system/<br/>SystemPage<br/>SchemaForm · fields"]
     end
 
     subgraph COM["Compartido · sin ruta"]
-        SEN["senales/<br/>ResultadoAnalisis · SenalCard<br/>TitularResaltado<br/>guardianes: datos · formas"]
-        SAL["salud/<br/>IndicadorSalud"]
+        SEN["signals/<br/>AnalysisResult · SignalCard<br/>HighlightedHeadline<br/>guardianes: data · shapes"]
+        SAL["health/<br/>HealthIndicator"]
     end
 
     API["api/ · lo único que habla con el backend<br/>servicios: Analyze · History · Chat · Tools · Health<br/>models · schema.d.ts · errores"]
@@ -740,12 +740,12 @@ que hace cada capa:
   asistente sólo si está configurado, y las rutas. Cada pantalla se descarga al
   visitarla (`loadComponent`), así que su flecha es un import perezoso.
 - **Las pantallas**, una carpeta por ruta, con su componente, su estado en
-  `signal()` —el proyecto es *zoneless*— y sus mensajes de error. `/analizar` y
-  `/analisis/:id` son la misma ([§9](#9--volver-a-un-análisis-guardado)).
+  `signal()` —el proyecto es *zoneless*— y sus mensajes de error. `/analyze` y
+  `/analysis/:id` son la misma ([§9](#9--volver-a-un-análisis-guardado)).
   **Ninguna importa de otra**, y por eso no hay flechas dentro de su caja.
-- **Lo compartido** existe para que se cumpla eso. `senales/` pinta, lee y
+- **Lo compartido** existe para que se cumpla eso. `signals/` pinta, lee y
   nombra un resultado del dominio para más de una pantalla (#190, #191), y
-  `salud/` es el indicador de la cabecera (#147), que monta la cáscara. Ninguna
+  `health/` es el indicador de la cabecera (#147), que monta la cáscara. Ninguna
   de las dos tiene ruta.
 - **`api/`** es lo único que habla con el backend: un servicio por familia de
   rutas, los tipos generados del contrato y lo que se lee del cuerpo de un error
@@ -804,7 +804,7 @@ Cuatro cosas que el dibujo hace visibles:
 
 ## 9 · Volver a un análisis guardado
 
-`/analizar` y `/analisis/:id` son **la misma pantalla**. Lo único distinto es de
+`/analyze` y `/analysis/:id` son **la misma pantalla**. Lo único distinto es de
 dónde sale el resultado, y eso lo dejó preparado #127 al hacer que el bloque de
 resultados recibiera el análisis como estado en vez de calcularlo.
 
@@ -813,18 +813,18 @@ sequenceDiagram
     autonumber
     participant HI as Historial
     participant RO as Router
-    participant PA as AnalisisPage
+    participant PA as AnalysisPage
     participant API as Backend_API
-    participant GU as comoAnalisis
+    participant GU as asAnalysis
 
-    HI->>RO: /analisis/29
+    HI->>RO: /analysis/29
     RO->>PA: id como input()
     PA->>API: GET /history/29
     API-->>PA: HistoryEntry con su payload
-    PA->>GU: comoAnalisis(payload)
+    PA->>GU: asAnalysis(payload)
 
     alt tiene forma de analisis
-        GU-->>PA: AnalisisGuardado
+        GU-->>PA: SavedAnalysis
         PA->>PA: pinta la MISMA vista
     else no la tiene
         GU-->>PA: null
@@ -835,13 +835,13 @@ sequenceDiagram
 Tres decisiones que el diagrama no puede enseñar solo:
 
 - **El id llega como `input()`**, enlazado por `withComponentInputBinding()`. La
-  carga va en un `effect` y no en el constructor porque ir de `/analisis/28` a
-  `/analisis/29` **reutiliza el componente**: un `snapshot` leído al construir no
+  carga va en un `effect` y no en el constructor porque ir de `/analysis/28` a
+  `/analysis/29` **reutiliza el componente**: un `snapshot` leído al construir no
   se enteraría del cambio.
-- **`comoAnalisis` devuelve tipos más anchos que el contrato**, y es deliberado.
+- **`asAnalysis` devuelve tipos más anchos que el contrato**, y es deliberado.
   `required` describe lo que el backend produce HOY; el historial guarda lo de
   ayer. Hay filas sin `label` —anterior a #133— y con el veredicto en castellano
-  —anterior a #134—. `AnalyzeResponse` es asignable a `AnalisisGuardado` y al
+  —anterior a #134—. `AnalyzeResponse` es asignable a `SavedAnalysis` y al
   revés no: esa asimetría es la que permite una sola vista para los dos orígenes.
 - **El 404 de `GET /history/{id}` es normal, no excepcional.** La retención poda
   entradas, así que un enlace guardado deja de existir por funcionamiento
@@ -865,7 +865,7 @@ flowchart TB
         subgraph RED["Red interna de compose · nada publicado"]
             API["api · uvicorn :8000<br/>--root-path /api · limitador<br/>5 señales y 5 modelos en local · 1,7 GiB"]
             MCP["mcp · FastMCP :8765<br/>streamable-http<br/>precalienta los modelos"]
-            AGT["agente · backend/agent/<br/>dentro del proceso de la API<br/>o, con compose.grabado.yaml,<br/>con respuestas grabadas"]
+            AGT["agente · backend/agent/<br/>dentro del proceso de la API<br/>o, con compose.recorded.yaml,<br/>con respuestas grabadas"]
         end
         TUN["172.17.0.1:11434<br/>boca del túnel<br/>escucha el usuario tunel"]
         CERT[("/etc/clickbait/tls<br/>certificado de HARICA<br/>a mano, hasta el 28 may 2027")]
@@ -900,7 +900,7 @@ flowchart TB
 *En verde, lo que el de `v0.8` no tenía. Caddy es la 2.11.9 (#260 y #280). El
 servidor MCP precalienta sus modelos al arrancar, en un hilo y mientras ya
 atiende (#267, #295): en la máquina 1, 17,6 s, a la vez que la API (17,0 s).
-Y el plan B de la demostración (#265): con `compose.grabado.yaml`, el agente
+Y el plan B de la demostración (#265): con `compose.recorded.yaml`, el agente
 de la API reproduce las respuestas que grabó el 27B, que van dentro de la
 imagen, y no llama al modelo; las herramientas se ejecutan de verdad. Pasar a
 ese modo, o volver, recrea sólo la API, en 13 o 14 s. La imagen ocupa 5,99 GB
@@ -1105,7 +1105,7 @@ resuelve ahí. El túnel añade ~2 ms por petición, frente a los segundos de un
 vuelta del modelo.
 
 **Ollama no está nunca encendido sin una persona delante.** Lo arranca
-`gpu-sesion` (en `despliegue/maquina2/`), que abre también el túnel y lo suelta
+`gpu-sesion` (en `deployment/machine2/`), que abre también el túnel y lo suelta
 todo al salir —con 2 h como mucho, para el caso de una conexión que se corta sin
 avisar—. La API sólo **detecta** si el modelo está: sin sesión, `GET /agent`
 dice que el asistente está apagado y por qué, y la pantalla lo explica en vez de
@@ -1552,7 +1552,7 @@ sequenceDiagram
 una instrucción, frente a la inyección indirecta. El resultado de una
 herramienta que falla trae la frase que ella redactó, o una de «no previsto», y
 un servidor MCP que no responde tiene la suya (#292, #301). Y `GET /agent` dice
-si las respuestas son grabadas (`recording`, #265): con `compose.grabado.yaml`,
+si las respuestas son grabadas (`recording`, #265): con `compose.recorded.yaml`,
 lo que contesta no es Ollama sino la grabación de la conversación de la
 demostración, que sólo narra si el prompt y lo que devuelven las herramientas
 son los de la grabación, y si no, lo dice con una frase fija. La pantalla lo
@@ -1644,7 +1644,7 @@ veces trae cifras inventadas. Las tarjetas siguen saliendo de la traza (R13.4).*
 
 *Las decisiones, con el porqué en el diario:*
 
-- *El modelo va **en stream sólo si alguien escucha** (`al_trozo`): sin oyente,
+- *El modelo va **en stream sólo si alguien escucha** (`on_chunk`): sin oyente,
   la llamada a Ollama es la de antes, así que los guiones de `spikes/` miden lo
   mismo. Con oyente devuelve la misma respuesta, con las mismas frases públicas
   si falla.*
@@ -1654,7 +1654,7 @@ veces trae cifras inventadas. Las tarjetas siguen saliendo de la traza (R13.4).*
   del contrato (`ChatJob` y `LiveRound`).*
 - ***`live` va también en `GET /chat/{id}`**: quien sondea ve lo mismo, y el
   sondeo se queda como respaldo si los eventos fallan (un proxy, la red, un 429).*
-- *Con la grabación (`compose.grabado.yaml`), la respuesta llega de golpe, como
+- *Con la grabación (`compose.recorded.yaml`), la respuesta llega de golpe, como
   en `v1.0`: no se simula que se escribe.*
 
 ## Los diagramas de la Fase A

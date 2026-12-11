@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 from backend.config.settings import settings
 from backend.core.base_api import BaseAPI
-from backend.core.idioma import INGLES
+from backend.core.language import ENGLISH
 from backend.core.models import ToolResult
 
 
@@ -22,11 +22,11 @@ class NYTAPI(BaseAPI):
 
     API_KEY = settings.nyt_api_key.get_secret_value() if settings.nyt_api_key else None
     API_KEY_PARAM = "api-key"
-    CLAVE = "NYT_API_KEY"
+    KEY_SETTING = "NYT_API_KEY"
 
     # El idioma que se dice de cada noticia (#263). No se pide: el NYT publica
     # en inglés, que es lo que la pantalla daba por hecho de todas.
-    IDIOMA = INGLES
+    LANGUAGE = ENGLISH
 
     RATE_CALLS = 5  # Crea una instancia nueva con rate calls, no pasar por atributo o todos usan el mismo objecto.
     RATE_PERIOD = 60
@@ -60,7 +60,7 @@ class NYTAPI(BaseAPI):
             response.docs[].headline.print_headline  → print_headline
             response.docs[].pub_date   → date
             response.docs[].abstract   → content
-            (`IDIOMA`, siempre inglés)  → language
+            (`LANGUAGE`, siempre inglés)  → language
 
         Returns:
             ToolResult.ok([{title, print_headline, url, date, content, language}, ...]) si hay artículos.
@@ -102,7 +102,7 @@ class NYTAPI(BaseAPI):
                 "url": article.get("web_url"),
                 "date": article.get("pub_date"),
                 "content": article.get("abstract"),
-                "language": self.IDIOMA,
+                "language": self.LANGUAGE,
             }
             for article in results
         ]

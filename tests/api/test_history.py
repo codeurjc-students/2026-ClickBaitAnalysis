@@ -12,7 +12,7 @@ porque `pytest.ini` no declara `asyncio_mode = auto`: la alternativa sería
 marcar cada uno a mano para ganar lo mismo.
 
 La base de datos de cada test es un fichero nuevo bajo `tmp_path`, gracias al
-fixture `_historial_aislado` de `tests/conftest.py`. Ningún test hereda entradas
+fixture `_isolated_history` de `tests/conftest.py`. Ningún test hereda entradas
 de otro ni deja rastro en `var/`.
 """
 
@@ -47,134 +47,134 @@ from backend.core.mcp.tools import ToolNotFound
 client = TestClient(app)
 
 
-def _guardar(**cambios) -> int | None:
+def _save(**changes) -> int | None:
     """`record` con los obligatorios ya puestos, para no repetirlos en cada test."""
-    argumentos = {
+    arguments = {
         "kind": HistoryKind.ANALYSIS,
         "origin": Origin.API,
         "status": "ok",
         "payload": {"verdict": "factual"},
-        **cambios,
+        **changes,
     }
-    return asyncio.run(history.record(**argumentos))
+    return asyncio.run(history.record(**arguments))
 
 
-def _leer(limit=20, offset=0):
+def _read(limit=20, offset=0):
     return asyncio.run(history.query(limit, offset))
 
 
 # ---------------------------------------------------------------- el almacén
 
 
-def test_guarda_y_recupera():
-    identificador = _guardar(headline="Un titular", verdict="factual")
-    assert identificador == 1  # primera fila, AUTOINCREMENT empieza en 1
+def test_saves_and_retrieves():
+    identifier = _save(headline="Un titular", verdict="factual")
+    assert identifier == 1  # primera fila, AUTOINCREMENT empieza en 1
 
-    filas, total = _leer()
+    rows, total = _read()
     assert total == 1
-    assert filas[0]["headline"] == "Un titular"
-    assert filas[0]["verdict"] == "factual"
-    assert filas[0]["kind"] == "analysis"
+    assert rows[0]["headline"] == "Un titular"
+    assert rows[0]["verdict"] == "factual"
+    assert rows[0]["kind"] == "analysis"
 
 
-def test_el_payload_vuelve_como_diccionario():
+def test_the_payload_comes_back_as_a_dict():
     """La garantía de aislamiento: entra un diccionario, sale un diccionario.
 
     Si saliera como cadena, quien llame tendría que hacer `json.loads` — es decir,
     tendría que saber que aquí dentro se guarda serializado. Con Postgres y una
     columna `jsonb` ese `json.loads` de fuera reventaría.
     """
-    _guardar(payload={"verdict": "deceptive", "signals": [{"name": "lexical"}]})
+    _save(payload={"verdict": "deceptive", "signals": [{"name": "lexical"}]})
 
-    filas, _ = _leer()
-    assert filas[0]["payload"] == {
+    rows, _ = _read()
+    assert rows[0]["payload"] == {
         "verdict": "deceptive",
         "signals": [{"name": "lexical"}],
     }
 
 
-def test_crea_el_directorio_si_no_existe(tmp_path, monkeypatch):
+def test_creates_the_directory_if_missing(tmp_path, monkeypatch):
     """Recién clonado el repo, `var/` no existe: está en .gitignore."""
-    destino = tmp_path / "no" / "existe" / "todavia" / "history.db"
-    monkeypatch.setattr(settings, "history_db", str(destino))
+    destination = tmp_path / "no" / "existe" / "todavia" / "history.db"
+    monkeypatch.setattr(settings, "history_db", str(destination))
 
-    assert _guardar() == 1
-    assert destino.exists()
+    assert _save() == 1
+    assert destination.exists()
 
 
-def test_una_ruta_relativa_se_ancla_a_la_raiz_del_repo(monkeypatch):
+def test_a_relative_path_is_anchored_to_the_repo_root(monkeypatch):
     """Sin esto, arrancar uvicorn desde otro directorio crearía una segunda base
     de datos vacía, y el síntoma sería «se ha borrado el historial»."""
     monkeypatch.setattr(settings, "history_db", "var/history.db")
 
-    ruta = history._ruta_db()
-    assert ruta.is_absolute()
-    assert ruta == history._RAIZ / "var" / "history.db"
+    path = history._db_path()
+    assert path.is_absolute()
+    assert path == history._ROOT / "var" / "history.db"
 
 
-def test_una_ruta_absoluta_se_respeta(monkeypatch, tmp_path):
+def test_an_absolute_path_is_respected(monkeypatch, tmp_path):
     """Es lo que se configurará en el contenedor con HISTORY_DB=/var/lib/..."""
-    destino = tmp_path / "en" / "otro" / "sitio.db"
-    monkeypatch.setattr(settings, "history_db", str(destino))
+    destination = tmp_path / "en" / "otro" / "sitio.db"
+    monkeypatch.setattr(settings, "history_db", str(destination))
 
-    assert history._ruta_db() == destino
-
-
-def test_las_entradas_salen_de_la_mas_nueva_a_la_mas_vieja():
-    for titular in ("primero", "segundo", "tercero"):
-        _guardar(headline=titular)
-
-    filas, _ = _leer()
-    assert [f["headline"] for f in filas] == ["tercero", "segundo", "primero"]
+    assert history._db_path() == destination
 
 
-def test_la_paginacion_devuelve_el_total_completo():
+def test_entries_come_out_newest_to_oldest():
+    for headline in ("primero", "segundo", "tercero"):
+        _save(headline=headline)
+
+    rows, _ = _read()
+    assert [f["headline"] for f in rows] == ["tercero", "segundo", "primero"]
+
+
+def test_pagination_returns_the_full_total():
     for i in range(5):
-        _guardar(headline=f"titular {i}")
+        _save(headline=f"titular {i}")
 
-    filas, total = _leer(limit=2, offset=2)
-    assert len(filas) == 2
+    rows, total = _read(limit=2, offset=2)
+    assert len(rows) == 2
     # El total es de TODAS las entradas, no de la página: es lo que la interfaz
     # necesita para pintar «3-4 de 5».
     assert total == 5
-    assert [f["headline"] for f in filas] == ["titular 2", "titular 1"]
+    assert [f["headline"] for f in rows] == ["titular 2", "titular 1"]
 
 
-def test_un_fallo_de_escritura_no_propaga(monkeypatch):
+def test_a_write_failure_does_not_propagate(monkeypatch):
     """El análisis ya se hizo y es correcto: perderlo porque el disco esté lleno
     sería peor que no guardarlo. Devuelve None y deja el motivo en el log."""
 
-    def revienta(*args, **kwargs):
+    def blows_up(*args, **kwargs):
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(history, "_guardar", revienta)
+    monkeypatch.setattr(history, "_save", blows_up)
 
-    assert _guardar() is None
+    assert _save() is None
 
 
-def test_conectar_cierra_la_conexion_al_salir():
+def test_connect_closes_the_connection_on_exit():
     """El `with` de sqlite3 gestiona la TRANSACCIÓN, no el cierre.
 
     Sin el `close()` explícito, cerrarla queda en manos del recolector: medido,
     20 000 escrituras dejaban hasta 163 descriptores abiertos hasta el siguiente
     `gc.collect()`. Operar sobre una conexión ya cerrada lanza ProgrammingError.
     """
-    with history._conectar() as conexion:
-        conexion.execute("SELECT 1")
+    with history._connect() as connection:
+        connection.execute("SELECT 1")
 
     with pytest.raises(sqlite3.ProgrammingError):
-        conexion.execute("SELECT 1")
+        connection.execute("SELECT 1")
 
 
-def test_una_excepcion_deshace_la_escritura():
+def test_an_exception_rolls_back_the_write():
     """La otra mitad del gestor de contexto: rollback si algo revienta dentro.
 
     Y prueba de paso que el orden es el correcto — confirmar ANTES de cerrar. Si
     fuera al revés, cerrar con una transacción pendiente la desharía siempre.
     """
     with pytest.raises(RuntimeError):
-        with history._conectar() as conexion:
-            conexion.execute(
+        with history._connect() as connection:
+            connection.execute(
                 history._INSERT,
                 (
                     "2026-01-01T00:00:00+00:00",
@@ -189,41 +189,41 @@ def test_una_excepcion_deshace_la_escritura():
             )
             raise RuntimeError("boom")
 
-    _, total = _leer()
+    _, total = _read()
     assert total == 0
 
 
 # ---------------------------------------------------------------- la retención
 
 
-def _sembrar(cuantas, dias=0):
+def _seed(how_many, days=0):
     """Escribe filas saltándose la poda, para preparar un estado de partida."""
-    marca = (datetime.now(UTC) - timedelta(days=dias)).isoformat()
-    with history._conectar() as conexion:
-        conexion.executemany(
+    stamp = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+    with history._connect() as connection:
+        connection.executemany(
             history._INSERT,
             [
-                (marca, "analysis", "api", f"t{i}", None, "factual", "ok", "{}")
-                for i in range(cuantas)
+                (stamp, "analysis", "api", f"t{i}", None, "factual", "ok", "{}")
+                for i in range(how_many)
             ],
         )
 
 
-def test_la_poda_por_cantidad_no_borra_si_no_sobra(monkeypatch):
+def test_pruning_by_count_deletes_nothing_if_nothing_is_left_over(monkeypatch):
     """Desde ABAJO: con menos filas que el techo no sobra nada, así que no se
     toca ni una. Es la mitad de corrección del criterio — una poda que borra por
     debajo del límite destruye datos que la política dice conservar."""
     monkeypatch.setattr(settings, "history_max_entries", 1000)
     monkeypatch.setattr(settings, "history_max_days", 0)
-    _sembrar(500)
+    _seed(500)
 
-    _guardar()
+    _save()
 
-    _, total = _leer()
+    _, total = _read()
     assert total == 501
 
 
-def test_la_poda_por_cantidad_recorta_al_techo(monkeypatch):
+def test_pruning_by_count_trims_to_the_ceiling(monkeypatch):
     """Desde ARRIBA, y en UNA sola escritura.
 
     Es el escenario del despliegue, no un caso teórico: el historial lleva
@@ -233,46 +233,46 @@ def test_la_poda_por_cantidad_recorta_al_techo(monkeypatch):
     """
     monkeypatch.setattr(settings, "history_max_entries", 100)
     monkeypatch.setattr(settings, "history_max_days", 0)
-    _sembrar(3000)
+    _seed(3000)
 
-    _guardar(headline="el que dispara la poda")
+    _save(headline="el que dispara la poda")
 
-    filas, total = _leer(limit=1)
+    rows, total = _read(limit=1)
     assert total == 100
-    assert filas[0]["headline"] == "el que dispara la poda"
+    assert rows[0]["headline"] == "el que dispara la poda"
 
 
-def test_la_poda_por_antiguedad_respeta_lo_reciente(monkeypatch):
+def test_pruning_by_age_respects_recent_entries(monkeypatch):
     monkeypatch.setattr(settings, "history_max_entries", 0)
     monkeypatch.setattr(settings, "history_max_days", 30)
-    _sembrar(10, dias=60)  # caducadas
-    _sembrar(5, dias=2)  # dentro del plazo
+    _seed(10, days=60)  # caducadas
+    _seed(5, days=2)  # dentro del plazo
 
-    _guardar()
+    _save()
 
-    _, total = _leer()
+    _, total = _read()
     assert total == 6  # las 5 recientes + la que acaba de entrar
 
 
-def test_cero_desactiva_la_retencion(monkeypatch):
+def test_zero_disables_retention(monkeypatch):
     """En desarrollo interesa no perder las pruebas propias entre sesiones."""
     monkeypatch.setattr(settings, "history_max_entries", 0)
     monkeypatch.setattr(settings, "history_max_days", 0)
-    _sembrar(50, dias=900)
+    _seed(50, days=900)
 
-    _guardar()
+    _save()
 
-    _, total = _leer()
+    _, total = _read()
     assert total == 51
 
 
-def test_el_indice_de_fecha_existe():
+def test_the_date_index_exists():
     """Sin él, `created_at < ?` recorre la tabla entera: 2374 µs contra 0,99 µs
     sobre 1000 filas, y la diferencia crece con el tamaño."""
-    with history._conectar() as conexion:
+    with history._connect() as connection:
         indices = {
-            fila["name"]
-            for fila in conexion.execute("PRAGMA index_list(history)").fetchall()
+            row["name"]
+            for row in connection.execute("PRAGMA index_list(history)").fetchall()
         }
 
     assert "idx_history_created_at" in indices
@@ -281,7 +281,7 @@ def test_el_indice_de_fecha_existe():
 # ---------------------------------------------------------------- el endpoint
 
 
-def _respuesta_analisis(headline="Un titular"):
+def _analysis_response(headline="Un titular"):
     return AnalyzeResponse(
         headline=headline,
         content=None,
@@ -309,16 +309,16 @@ def _respuesta_analisis(headline="Un titular"):
 
 
 @pytest.fixture
-def analisis(monkeypatch):
-    async def falso_analyze(request):
-        return _respuesta_analisis(request.headline)
+def analysis(monkeypatch):
+    async def fake_analyze(request):
+        return _analysis_response(request.headline)
 
-    monkeypatch.setattr(app_mod, "analyze", falso_analyze)
+    monkeypatch.setattr(app_mod, "analyze", fake_analyze)
 
 
 @pytest.fixture
-def ejecucion(monkeypatch):
-    async def falso_execute(name, arguments):
+def execution(monkeypatch):
+    async def fake_execute(name, arguments):
         # Los argumentos, como los pone la fachada desde #292 (R9.2).
         return ExecuteResponse(
             tool=name,
@@ -328,18 +328,18 @@ def ejecucion(monkeypatch):
             data={"score": 2},
         )
 
-    monkeypatch.setattr(app_mod, "execute_tool", falso_execute)
+    monkeypatch.setattr(app_mod, "execute_tool", fake_execute)
 
 
-def test_historial_vacio():
-    cuerpo = client.get("/history").json()
+def test_empty_history():
+    body = client.get("/history").json()
 
-    assert cuerpo["items"] == []
-    assert cuerpo["total"] == 0
-    assert cuerpo["limit"] == 20
+    assert body["items"] == []
+    assert body["total"] == 0
+    assert body["limit"] == 20
 
 
-def test_un_analyze_deja_UNA_entrada_y_no_una_por_senal(analisis):
+def test_an_analyze_leaves_ONE_entry_and_not_one_per_signal(analysis):
     """La decisión de fondo del historial.
 
     Un `/analyze` invoca cinco herramientas. Guardarlas sueltas daría una lista
@@ -348,14 +348,14 @@ def test_un_analyze_deja_UNA_entrada_y_no_una_por_senal(analisis):
     """
     client.post("/analyze", json={"headline": "Un titular"})
 
-    cuerpo = client.get("/history").json()
-    assert cuerpo["total"] == 1
-    assert cuerpo["items"][0]["kind"] == "analysis"
-    assert cuerpo["items"][0]["headline"] == "Un titular"
-    assert cuerpo["items"][0]["verdict"] == "stylistic_clickbait"
+    body = client.get("/history").json()
+    assert body["total"] == 1
+    assert body["items"][0]["kind"] == "analysis"
+    assert body["items"][0]["headline"] == "Un titular"
+    assert body["items"][0]["verdict"] == "stylistic_clickbait"
 
 
-def test_la_entrada_guarda_la_respuesta_completa(analisis):
+def test_the_entry_stores_the_full_response(analysis):
     """Es lo que permite volver a mostrar el resultado sin reejecutar — que
     además de costar ~20 s podría dar otro resultado."""
     client.post("/analyze", json={"headline": "Un titular"})
@@ -366,23 +366,23 @@ def test_la_entrada_guarda_la_respuesta_completa(analisis):
     assert payload["signals"][0]["data"] == {"score": 2}
 
 
-def test_la_entrada_guarda_el_idioma_del_analisis(monkeypatch):
+def test_the_entry_stores_the_analysis_language(monkeypatch):
     """La pantalla del historial lee de aquí el `lang` de cada titular (#229):
     el idioma con el que el análisis decidió qué señales ejecutar, sin
     recalcularlo."""
 
-    async def analyze_en_espanol(request):
-        respuesta = _respuesta_analisis(request.headline)
-        return respuesta.model_copy(update={"language": "es"})
+    async def analyze_in_spanish(request):
+        response = _analysis_response(request.headline)
+        return response.model_copy(update={"language": "es"})
 
-    monkeypatch.setattr(app_mod, "analyze", analyze_en_espanol)
+    monkeypatch.setattr(app_mod, "analyze", analyze_in_spanish)
     client.post("/analyze", json={"headline": "No vas a creer lo que hizo"})
 
     payload = client.get("/history").json()["items"][0]["payload"]
     assert payload["language"] == "es"
 
 
-def test_una_ejecucion_suelta_guarda_su_titular(ejecucion):
+def test_a_standalone_execution_stores_its_headline(execution):
     """Las señales reciben el titular como argumento: sacarlo de ahí hace que la
     entrada se vea en la lista con su titular en vez de con un hueco."""
     client.post(
@@ -390,38 +390,38 @@ def test_una_ejecucion_suelta_guarda_su_titular(ejecucion):
         json={"arguments": {"headline": "Otro titular"}},
     )
 
-    entrada = client.get("/history").json()["items"][0]
-    assert entrada["kind"] == "tool"
-    assert entrada["tool"] == "detect_clickbait_lexical"
-    assert entrada["headline"] == "Otro titular"
+    entry = client.get("/history").json()["items"][0]
+    assert entry["kind"] == "tool"
+    assert entry["tool"] == "detect_clickbait_lexical"
+    assert entry["headline"] == "Otro titular"
 
 
-def test_una_herramienta_sin_titular_lo_deja_vacio(ejecucion):
+def test_a_tool_without_headline_leaves_it_empty(execution):
     client.post("/tools/health_check/execute", json={"arguments": {}})
 
-    entrada = client.get("/history").json()["items"][0]
-    assert entrada["tool"] == "health_check"
-    assert entrada["headline"] is None
+    entry = client.get("/history").json()["items"][0]
+    assert entry["tool"] == "health_check"
+    assert entry["headline"] is None
 
 
-def test_una_ejecucion_suelta_guarda_sus_argumentos(ejecucion):
+def test_a_standalone_execution_stores_its_arguments(execution):
     """R9.2 (#292): el historial guarda la respuesta, y la respuesta lleva los
     argumentos. Hasta entonces sólo quedaba el titular, si lo había: una
     búsqueda de noticias no decía qué se buscó."""
-    argumentos = {"topic": "climate", "days": 3}
-    client.post("/tools/get_nyt_news/execute", json={"arguments": argumentos})
+    arguments = {"topic": "climate", "days": 3}
+    client.post("/tools/get_nyt_news/execute", json={"arguments": arguments})
 
-    identificador = client.get("/history").json()["items"][0]["id"]
-    entrada = client.get(f"/history/{identificador}").json()
+    identifier = client.get("/history").json()["items"][0]["id"]
+    entry = client.get(f"/history/{identifier}").json()
 
-    assert entrada["payload"]["arguments"] == argumentos
+    assert entry["payload"]["arguments"] == arguments
 
 
-def test_una_ejecucion_guardada_sin_argumentos_se_sigue_leyendo():
+def test_an_execution_stored_without_arguments_is_still_readable():
     """Lo guardado antes de #292 no los trae, y el historial guarda respuestas
     de versiones antiguas: el `payload` sigue siendo un diccionario libre, y una
     entrada sin `arguments` se devuelve tal cual, sin rellenarla ni rechazarla."""
-    identificador = _guardar(
+    identifier = _save(
         kind=HistoryKind.TOOL,
         tool="get_nyt_news",
         payload={
@@ -433,20 +433,20 @@ def test_una_ejecucion_guardada_sin_argumentos_se_sigue_leyendo():
         },
     )
 
-    respuesta = client.get(f"/history/{identificador}")
+    response = client.get(f"/history/{identifier}")
 
-    assert respuesta.status_code == 200
-    assert "arguments" not in respuesta.json()["payload"]
+    assert response.status_code == 200
+    assert "arguments" not in response.json()["payload"]
 
 
-def test_una_peticion_rechazada_no_se_registra(monkeypatch):
+def test_a_rejected_request_is_not_recorded(monkeypatch):
     """Un 404 no es una ejecución: ensuciaría el historial con intentos fallidos
     del formulario en vez de con análisis hechos."""
 
-    async def no_existe(name, arguments):
+    async def does_not_exist(name, arguments):
         raise ToolNotFound(name)
 
-    monkeypatch.setattr(app_mod, "execute_tool", no_existe)
+    monkeypatch.setattr(app_mod, "execute_tool", does_not_exist)
 
     assert (
         client.post("/tools/inventada/execute", json={"arguments": {}}).status_code
@@ -455,19 +455,19 @@ def test_una_peticion_rechazada_no_se_registra(monkeypatch):
     assert client.get("/history").json()["total"] == 0
 
 
-def test_la_pagina_respeta_limit_y_offset(analisis):
+def test_the_page_respects_limit_and_offset(analysis):
     for i in range(5):
         client.post("/analyze", json={"headline": f"titular {i}"})
 
-    cuerpo = client.get("/history?limit=2&offset=1").json()
-    assert cuerpo["total"] == 5
-    assert cuerpo["limit"] == 2
-    assert cuerpo["offset"] == 1
-    assert [i["headline"] for i in cuerpo["items"]] == ["titular 3", "titular 2"]
+    body = client.get("/history?limit=2&offset=1").json()
+    assert body["total"] == 5
+    assert body["limit"] == 2
+    assert body["offset"] == 1
+    assert [i["headline"] for i in body["items"]] == ["titular 3", "titular 2"]
 
 
 @pytest.mark.parametrize("limit", [0, -1, 101])
-def test_limit_fuera_de_rango_es_422(limit):
+def test_limit_out_of_range_is_422(limit):
     """El tope se valida en la firma, así que sale publicado en OpenAPI y pedir
     de más devuelve 422 en vez de servir otra cosa en silencio.
 
@@ -477,47 +477,46 @@ def test_limit_fuera_de_rango_es_422(limit):
     assert client.get(f"/history?limit={limit}").status_code == 422
 
 
-def test_offset_negativo_es_422():
+def test_negative_offset_is_422():
     assert client.get("/history?offset=-1").status_code == 422
 
 
-def test_los_topes_salen_en_el_esquema_openapi():
+def test_the_caps_appear_in_the_openapi_schema():
     """Lo que justifica validar en la firma en vez de recortar a mano: el cliente
     Angular se genera de aquí, y un tope no publicado se descubre a sorpresas."""
-    esquema = client.get("/openapi.json").json()
-    parametros = {
-        p["name"]: p["schema"]
-        for p in esquema["paths"]["/history"]["get"]["parameters"]
+    schema = client.get("/openapi.json").json()
+    params = {
+        p["name"]: p["schema"] for p in schema["paths"]["/history"]["get"]["parameters"]
     }
 
-    assert parametros["limit"]["maximum"] == 100
-    assert parametros["limit"]["minimum"] == 1
-    assert parametros["offset"]["minimum"] == 0
+    assert params["limit"]["maximum"] == 100
+    assert params["limit"]["minimum"] == 1
+    assert params["offset"]["minimum"] == 0
 
 
-def test_una_entrada_se_recupera_por_su_id(analisis):
+def test_an_entry_is_retrieved_by_its_id(analysis):
     """La puerta que le faltaba al historial (#133).
 
     Lo guardado desde #102 es la respuesta COMPLETA, no un resumen, así que
     recuperar un análisis no obliga a reejecutarlo — que además de costar ~20 s
     podría dar otro resultado, porque las señales remotas no son deterministas.
     """
-    creado = client.post("/analyze", json={"headline": "Un titular"}).json()
+    created = client.post("/analyze", json={"headline": "Un titular"}).json()
 
-    entrada = client.get(f"/history/{creado['id']}").json()
+    entry = client.get(f"/history/{created['id']}").json()
 
-    assert entrada["id"] == creado["id"]
-    assert entrada["headline"] == "Un titular"
-    assert entrada["payload"] == creado["analysis"]
+    assert entry["id"] == created["id"]
+    assert entry["headline"] == "Un titular"
+    assert entry["payload"] == created["analysis"]
 
 
-def test_un_id_que_no_existe_da_404():
+def test_an_unknown_id_gives_404():
     """404 y no lista vacía: preguntar por UNA entrada concreta que no está es
     un caso distinto de filtrar y no encontrar nada."""
     assert client.get("/history/999999").status_code == 404
 
 
-def test_el_contrato_declara_ese_404():
+def test_the_contract_declares_that_404():
     """Que lo lance no basta: tiene que estar PUBLICADO (#129).
 
     El cliente de Angular se genera del contrato, así que un código que sólo
@@ -525,15 +524,15 @@ def test_el_contrato_declara_ese_404():
     concreto no es raro: la retención poda entradas, de modo que un enlace
     guardado a un análisis termina dando 404 por funcionamiento normal.
     """
-    respuestas = client.get("/openapi.json").json()["paths"]["/history/{entry_id}"][
+    responses = client.get("/openapi.json").json()["paths"]["/history/{entry_id}"][
         "get"
     ]["responses"]
 
-    assert "404" in respuestas
-    assert "entrada" in respuestas["404"]["description"]
+    assert "404" in responses
+    assert "entrada" in responses["404"]["description"]
 
 
-def test_un_id_que_no_es_entero_da_422():
+def test_a_non_integer_id_gives_422():
     """Lo para la firma, antes de tocar la base de datos."""
     assert client.get("/history/no-soy-un-id").status_code == 422
 
@@ -541,98 +540,103 @@ def test_un_id_que_no_es_entero_da_422():
 # ---------------------------------------------------------------- los filtros
 
 
-def _poblar():
+def _populate():
     """Un historial variado: análisis con tres veredictos y dos herramientas."""
-    _guardar(headline="engañoso", verdict="deceptive", status="ok")
-    _guardar(headline="factual", verdict="factual", status="ok")
-    _guardar(headline="roto", verdict="no_data", status="error")
-    _guardar(kind=HistoryKind.TOOL, tool="analyze_sentiment", status="ok")
-    _guardar(kind=HistoryKind.TOOL, tool="health_check", status="error")
+    _save(headline="engañoso", verdict="deceptive", status="ok")
+    _save(headline="factual", verdict="factual", status="ok")
+    _save(headline="roto", verdict="no_data", status="error")
+    _save(kind=HistoryKind.TOOL, tool="analyze_sentiment", status="ok")
+    _save(kind=HistoryKind.TOOL, tool="health_check", status="error")
 
 
-def test_filtro_por_kind():
+def test_filter_by_kind():
     """La pestaña «Análisis» / «Herramientas» de la pantalla."""
-    _poblar()
+    _populate()
 
-    cuerpo = client.get("/history?kind=analysis").json()
-    assert cuerpo["total"] == 3
-    assert {i["kind"] for i in cuerpo["items"]} == {"analysis"}
+    body = client.get("/history?kind=analysis").json()
+    assert body["total"] == 3
+    assert {i["kind"] for i in body["items"]} == {"analysis"}
 
 
-def test_filtro_por_tool_solo_alcanza_ejecuciones_sueltas():
+def test_filter_by_tool_only_reaches_standalone_executions():
     """El desajuste de R9.4, resuelto: un análisis invocó CINCO herramientas, así
     que no hay una por la que filtrarlo y su columna `tool` es nula. La pantalla
     lo hace evidente enseñando el desplegable sólo dentro de «Herramientas»."""
-    _poblar()
+    _populate()
 
-    cuerpo = client.get("/history?tool=analyze_sentiment").json()
-    assert cuerpo["total"] == 1
-    assert cuerpo["items"][0]["kind"] == "tool"
+    body = client.get("/history?tool=analyze_sentiment").json()
+    assert body["total"] == 1
+    assert body["items"][0]["kind"] == "tool"
 
 
-def test_filtro_por_verdict():
+def test_filter_by_verdict():
     """Lo que CONCLUYÓ: es el filtro que quiere quien mira sus análisis."""
-    _poblar()
+    _populate()
 
-    cuerpo = client.get("/history?verdict=deceptive").json()
-    assert cuerpo["total"] == 1
-    assert cuerpo["items"][0]["headline"] == "engañoso"
+    body = client.get("/history?verdict=deceptive").json()
+    assert body["total"] == 1
+    assert body["items"][0]["headline"] == "engañoso"
 
 
-def test_filtro_por_status_es_el_operativo():
+def test_filter_by_status_is_the_operational_one():
     """Si funcionó la MAQUINARIA. Cruza los dos tipos de entrada, y por eso no
     podía ser el mismo parámetro que el veredicto."""
-    _poblar()
+    _populate()
 
-    cuerpo = client.get("/history?status=error").json()
-    assert cuerpo["total"] == 2
-    assert {i["kind"] for i in cuerpo["items"]} == {"analysis", "tool"}
-
-
-def test_los_filtros_se_acumulan():
-    _poblar()
-
-    cuerpo = client.get("/history?kind=analysis&status=ok").json()
-    assert cuerpo["total"] == 2
-    assert {i["verdict"] for i in cuerpo["items"]} == {"deceptive", "factual"}
+    body = client.get("/history?status=error").json()
+    assert body["total"] == 2
+    assert {i["kind"] for i in body["items"]} == {"analysis", "tool"}
 
 
-def test_el_total_va_ya_filtrado():
+def test_filters_stack():
+    _populate()
+
+    body = client.get("/history?kind=analysis&status=ok").json()
+    assert body["total"] == 2
+    assert {i["verdict"] for i in body["items"]} == {"deceptive", "factual"}
+
+
+def test_the_total_is_already_filtered():
     """Sin esto la interfaz pintaría «1-1 de 5» sobre una lista de uno."""
-    _poblar()
+    _populate()
 
-    cuerpo = client.get("/history?verdict=factual").json()
-    assert cuerpo["total"] == 1
-    assert len(cuerpo["items"]) == 1
-
-
-def test_filtro_por_fechas():
-    _sembrar(4, dias=60)
-    _guardar(headline="de hoy")
-
-    desde = (datetime.now(UTC) - timedelta(days=1)).isoformat()
-    cuerpo = client.get("/history", params={"since": desde}).json()
-
-    assert cuerpo["total"] == 1
-    assert cuerpo["items"][0]["headline"] == "de hoy"
+    body = client.get("/history?verdict=factual").json()
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
 
 
-def test_las_fechas_se_normalizan_a_utc():
+def test_filter_by_dates():
+    _seed(4, days=60)
+    _save(headline="de hoy")
+
+    since = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    body = client.get("/history", params={"since": since}).json()
+
+    assert body["total"] == 1
+    assert body["items"][0]["headline"] == "de hoy"
+
+
+def test_dates_are_normalized_to_utc():
     """`created_at` se compara entre CADENAS, y eso sólo ordena bien si todas
     llevan el mismo huso: `10:00+02:00` es alfabéticamente menor que `09:00+00:00`
     aunque sea el mismo instante. Sin normalizar, el filtro fallaría en silencio."""
-    _guardar(headline="de hoy")
+    _save(headline="de hoy")
 
     # El MISMO instante expresado en dos husos distintos: mismo resultado.
-    hace_una_hora = datetime.now(UTC) - timedelta(hours=1)
-    en_utc = hace_una_hora.isoformat()
-    en_otro_huso = hace_una_hora.astimezone(timezone(timedelta(hours=5))).isoformat()
+    an_hour_ago = datetime.now(UTC) - timedelta(hours=1)
+    en_utc = an_hour_ago.isoformat()
+    in_another_timezone = an_hour_ago.astimezone(
+        timezone(timedelta(hours=5))
+    ).isoformat()
 
     assert client.get("/history", params={"since": en_utc}).json()["total"] == 1
-    assert client.get("/history", params={"since": en_otro_huso}).json()["total"] == 1
+    assert (
+        client.get("/history", params={"since": in_another_timezone}).json()["total"]
+        == 1
+    )
 
 
-def test_el_desfase_horario_hay_que_codificarlo_en_la_url():
+def test_the_utc_offset_must_be_encoded_in_the_url():
     """Documenta una trampa que no es de la API pero cuesta una tarde.
 
     En una cadena de consulta, `+` significa ESPACIO. Así que un desfase escrito
@@ -640,10 +644,10 @@ def test_el_desfase_horario_hay_que_codificarlo_en_la_url():
     afecta a un cliente que codifique sus parámetros —Angular lo hace— pero sí a
     quien teclee la URL. La forma con sufijo `Z` no tiene ese problema.
     """
-    _guardar()
+    _save()
 
-    a_pelo = "/history?since=2020-01-01T00:00:00+00:00"
-    assert client.get(a_pelo).status_code == 422
+    raw = "/history?since=2020-01-01T00:00:00+00:00"
+    assert client.get(raw).status_code == 422
 
     assert client.get("/history?since=2020-01-01T00:00:00Z").status_code == 200
     assert (
@@ -654,43 +658,43 @@ def test_el_desfase_horario_hay_que_codificarlo_en_la_url():
     )
 
 
-def test_un_payload_corrupto_falla_diciendo_que_fila():
-    """Ninguna ruta del código puede producirlo: `_guardar` es el único sitio que
+def test_a_corrupt_payload_fails_saying_which_row():
+    """Ninguna ruta del código puede producirlo: `_save` es el único sitio que
     escribe `payload` y siempre con `json.dumps`. Sólo salta editando la base a
     mano — y entonces conviene que diga CUÁL, porque un JSONDecodeError pelado no
     identifica la entrada entre mil."""
-    _guardar()
-    with history._conectar() as conexion:
-        conexion.execute("UPDATE history SET payload = 'esto no es json'")
+    _save()
+    with history._connect() as connection:
+        connection.execute("UPDATE history SET payload = 'esto no es json'")
 
     with pytest.raises(ValueError, match="entrada 1"):
-        _leer()
+        _read()
 
 
-def test_lo_escrito_y_lo_filtrado_usan_el_mismo_formato_de_fecha():
+def test_writes_and_filters_use_the_same_date_format():
     """La comparación de `created_at` es entre CADENAS, así que sólo reproduce el
-    orden cronológico si todo se escribe igual. Que pase por `_marca` es lo que
+    orden cronológico si todo se escribe igual. Que pase por `_stamp` es lo que
     lo garantiza sin depender de que tres sitios se acuerden."""
-    _guardar()
+    _save()
 
-    filas, _ = _leer()
-    guardado = filas[0]["created_at"]
+    rows, _ = _read()
+    saved = rows[0]["created_at"]
 
-    assert guardado.endswith("+00:00")  # nunca sufijo `Z`: ordena distinto
-    assert guardado == history._marca(datetime.fromisoformat(guardado))
+    assert saved.endswith("+00:00")  # nunca sufijo `Z`: ordena distinto
+    assert saved == history._stamp(datetime.fromisoformat(saved))
 
 
-def test_un_kind_inventado_es_422():
+def test_a_made_up_kind_is_422():
     """Al tiparlo como enum, FastAPI lo valida y publica los valores admitidos."""
     assert client.get("/history?kind=inventado").status_code == 422
 
 
-def test_la_respuesta_declara_la_politica_de_retencion(monkeypatch):
+def test_the_response_declares_the_retention_policy(monkeypatch):
     """La pantalla la necesita para explicar por qué faltan los análisis viejos
     —un borrado silencioso se lee como un fallo— y para acotar el selector de
     fechas. Va en la respuesta para que salga de la configuración real."""
     monkeypatch.setattr(settings, "history_max_entries", 250)
     monkeypatch.setattr(settings, "history_max_days", 7)
 
-    retencion = client.get("/history").json()["retention"]
-    assert retencion == {"max_entries": 250, "max_days": 7}
+    retention = client.get("/history").json()["retention"]
+    assert retention == {"max_entries": 250, "max_days": 7}

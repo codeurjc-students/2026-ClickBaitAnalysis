@@ -34,14 +34,14 @@ import structlog
 
 from backend.config.settings import settings
 from backend.core.base_api import BaseAPI
-from backend.core.errores import mensaje_publico
+from backend.core.errors import public_message
 from backend.core.models import ToolResult
 from backend.integrations.nlp.base import NLPBackend
 
 log = structlog.get_logger()
 
 
-def _fallo(tarea: str, model: str, error: Exception, respuesta: object) -> ToolResult:
+def _failure(task: str, model: str, error: Exception, response: object) -> ToolResult:
     """Registra la respuesta que no se esperaba y devuelve lo que puede salir.
 
     La frase pública es la misma que da `local.py` para lo mismo, así que quien
@@ -51,21 +51,21 @@ def _fallo(tarea: str, model: str, error: Exception, respuesta: object) -> ToolR
     """
     log.warning(
         "nlp.remoto.fallo",
-        tarea=tarea,
+        tarea=task,
         modelo=model,
         tipo=type(error).__name__,
         detalle=str(error),
-        respuesta=str(respuesta)[:1000],
+        respuesta=str(response)[:1000],
         traza="".join(traceback.format_exception(error)),
     )
-    return ToolResult.fail(f"El modelo `{model}` {mensaje_publico(error)}.")
+    return ToolResult.fail(f"El modelo `{model}` {public_message(error)}.")
 
 
 class HFClient(BaseAPI, NLPBackend):
     # Importante
     BASE_URL = "https://router.huggingface.co/hf-inference/models/"
     API_KEY = settings.hf_token.get_secret_value() if settings.hf_token else None
-    CLAVE = "HF_TOKEN"
+    KEY_SETTING = "HF_TOKEN"
     MAX_RETRIES = 3
 
     def _apply_auth(self, headers, params):
@@ -83,7 +83,7 @@ class HFClient(BaseAPI, NLPBackend):
         # `ValueError` lo aporta `unwrap()`: un éxito sin datos es otra forma de
         # respuesta inesperada, y se informa igual que las demás en vez de subir.
         except (IndexError, KeyError, TypeError, ValueError) as error:
-            return _fallo("text-classification", model, error, result.data)
+            return _failure("text-classification", model, error, result.data)
 
     async def zero_shot(self, text: str, model: str, labels: list[str]) -> ToolResult:
         # Método creado para satisfacer nueva lógica de zero-shots y poder correr NLP con llamadas API.
@@ -101,4 +101,4 @@ class HFClient(BaseAPI, NLPBackend):
         try:
             return ToolResult.ok(result.unwrap()[0])
         except (IndexError, KeyError, TypeError, ValueError) as error:
-            return _fallo("zero-shot-classification", model, error, result.data)
+            return _failure("zero-shot-classification", model, error, result.data)

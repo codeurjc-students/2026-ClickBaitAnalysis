@@ -41,11 +41,11 @@ from backend.api.schemas import (
     ToolModelCard,
 )
 from backend.config.settings import settings
-from backend.core.errores import describir_error
-from backend.core.idioma import INGLES
+from backend.core.errors import describe_error
+from backend.core.language import ENGLISH
 from backend.core.mcp import tools as mcp_tools
-from backend.integrations.nlp.factory import ficha_efectiva, idiomas_de
-from backend.integrations.nlp.model_cards import fichas_en
+from backend.integrations.nlp.factory import effective_card, languages_of
+from backend.integrations.nlp.model_cards import cards_in
 
 log = structlog.get_logger()
 
@@ -58,43 +58,41 @@ async def fetch_catalog() -> CatalogResponse:
     ``mcp_execute_timeout`` porque descubrir tarda milésimas — lo que necesita
     margen es ejecutar.
     """
-    resultados = await mcp_tools.discover_all(
-        settings.mcp_servers, settings.mcp_timeout
-    )
+    results = await mcp_tools.discover_all(settings.mcp_servers, settings.mcp_timeout)
 
     servers: list[ServerInfo] = []
     tools: list[ToolInfo] = []
 
     # `discover_all` devuelve una lista del mismo largo y en el mismo orden que
     # las URLs, así que cada resultado corresponde al servidor de su posición.
-    for url, resultado in zip(settings.mcp_servers, resultados, strict=True):
-        if isinstance(resultado, BaseException):
+    for url, result in zip(settings.mcp_servers, results, strict=True):
+        if isinstance(result, BaseException):
             # Nunca el texto de la excepción (#163): llegaba envuelto en un
             # `ExceptionGroup` que sólo decía «unhandled errors in a TaskGroup»,
             # y además es texto de librería en una salida pública. Medidos los
             # casos en #164: `HTTP 421 Misdirected Request`, `ConnectError`…
-            motivo = describir_error(resultado)
-            log.warning("catalogo.servidor_inalcanzable", url=url, motivo=motivo)
+            reason = describe_error(result)
+            log.warning("catalogo.servidor_inalcanzable", url=url, motivo=reason)
             servers.append(
-                ServerInfo(url=url, status=ServerStatus.UNREACHABLE, detail=motivo)
+                ServerInfo(url=url, status=ServerStatus.UNREACHABLE, detail=reason)
             )
             continue
 
-        herramientas = [_envolver(tool, resultado.server) for tool in resultado.tools]
+        server_tools = [_wrap(tool, result.server) for tool in result.tools]
         servers.append(
             ServerInfo(
-                url=resultado.url,
-                name=resultado.server,
+                url=result.url,
+                name=result.server,
                 status=ServerStatus.OK,
-                tool_count=len(herramientas),
+                tool_count=len(server_tools),
             )
         )
-        tools.extend(herramientas)
+        tools.extend(server_tools)
 
     return CatalogResponse(servers=servers, tools=tools)
 
 
-def _envolver(tool: Tool, servidor: str) -> ToolInfo:
+def _wrap(tool: Tool, server: str) -> ToolInfo:
     """Traduce una ``Tool`` del protocolo al contrato del catálogo."""
     meta = tool.meta or {}
 
@@ -104,19 +102,19 @@ def _envolver(tool: Tool, servidor: str) -> ToolInfo:
         input_schema=tool.inputSchema,
         category=meta.get("category"),
         integration=meta.get("integration"),
-        server=servidor,
-        model_cards=_fichas_de(tool.name),
+        server=server,
+        model_cards=_cards_of(tool.name),
     )
 
 
-def _fichas_de(nombre: str) -> list[ToolModelCard]:
+def _cards_of(name: str) -> list[ToolModelCard]:
     """Las fichas de modelo de una tool, si es una señal de análisis.
 
     El índice vive en ``model_cards`` porque lo comparte con la orquestación de
     ``/analyze``: dos copias acabarían divergiendo. Devuelve una lista vacía
     para las herramientas que no son señales — fuentes de contenido y utilidades.
 
-    Desde #230, una por cada idioma que analiza la señal (``idiomas_de``, la
+    Desde #230, una por cada idioma que analiza la señal (``languages_of``, la
     misma regla que la puerta y ``describe_models``): la pantalla de Sistema no
     puede enseñar la ficha de un modelo que no se ejecuta.
 
@@ -126,20 +124,20 @@ def _fichas_de(nombre: str) -> list[ToolModelCard]:
     dice otro — que es exactamente la divergencia que cerró #116, reabierta por
     la puerta de al lado.
     """
-    if nombre not in fichas_en(INGLES):
+    if name not in cards_in(ENGLISH):
         return []
 
-    fichas = [ficha_efectiva(nombre, idioma) for idioma in idiomas_de(nombre)]
+    cards = [effective_card(name, language) for language in languages_of(name)]
     return [
         ToolModelCard(
-            name=ficha["name"],
-            task=ficha["task"],
-            model_id=ficha["model_id"],
-            revision=ficha["revision"],
-            type=SignalType(ficha["type"]),
-            dimension=Dimension(ficha["dimension"]),
-            limitations=ficha["limitations"],
-            language=ficha["language"],
+            name=card["name"],
+            task=card["task"],
+            model_id=card["model_id"],
+            revision=card["revision"],
+            type=SignalType(card["type"]),
+            dimension=Dimension(card["dimension"]),
+            limitations=card["limitations"],
+            language=card["language"],
         )
-        for ficha in fichas
+        for card in cards
     ]

@@ -13,7 +13,7 @@ import { ToolsService } from './tools.service';
  * delante: llega por el canal de éxito, con el motivo dentro, y las
  * herramientas del que sí respondió se sirven igual.
  */
-const CATALOGO: CatalogResult = {
+const CATALOG: CatalogResult = {
   servers: [
     { url: 'http://127.0.0.1:8010/mcp', name: 'tfg', status: 'ok', tool_count: 1 },
     {
@@ -42,77 +42,77 @@ const CATALOGO: CatalogResult = {
 };
 
 describe('ToolsService', () => {
-  let servicio: ToolsService;
+  let service: ToolsService;
   let http: HttpTestingController;
 
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
-    servicio = TestBed.inject(ToolsService);
+    service = TestBed.inject(ToolsService);
     http = TestBed.inject(HttpTestingController);
   });
 
   afterEach(() => http.verify());
 
-  it('pide el catálogo a /api/tools por GET', () => {
-    servicio.catalogo().subscribe();
+  it('requests the catalog from /api/tools by GET', () => {
+    service.catalog().subscribe();
 
-    const peticion = http.expectOne('/api/tools');
-    expect(peticion.request.method).toBe('GET');
+    const request = http.expectOne('/api/tools');
+    expect(request.request.method).toBe('GET');
 
-    peticion.flush(CATALOGO);
+    request.flush(CATALOG);
   });
 
   // El servidor caído no es un fallo de la llamada: si algún día llegara por el
   // canal de error, la pantalla dejaría de enseñar el catálogo entero por uno
   // que no respondió.
-  it('entrega el catálogo aunque venga degradado', () => {
-    let recibido: CatalogResult | undefined;
-    servicio.catalogo().subscribe((catalogo) => {
-      recibido = catalogo;
+  it('delivers the catalog even when it comes degraded', () => {
+    let received: CatalogResult | undefined;
+    service.catalog().subscribe((catalog) => {
+      received = catalog;
     });
 
-    http.expectOne('/api/tools').flush(CATALOGO);
+    http.expectOne('/api/tools').flush(CATALOG);
 
-    expect(recibido?.degraded).toBe(true);
-    expect(recibido?.tools.length).toBe(1);
-    expect(recibido?.servers[1].detail).toContain('ConnectError');
+    expect(received?.degraded).toBe(true);
+    expect(received?.tools.length).toBe(1);
+    expect(received?.servers[1].detail).toContain('ConnectError');
   });
 
-  it('ejecuta una herramienta con sus argumentos en el cuerpo', () => {
-    servicio
-      .ejecutar('detect_clickbait_lexical', { headline: 'Un titular' })
+  it('executes a tool with its arguments in the body', () => {
+    service
+      .execute('detect_clickbait_lexical', { headline: 'Un titular' })
       .subscribe();
 
-    const peticion = http.expectOne(
+    const request = http.expectOne(
       '/api/tools/detect_clickbait_lexical/execute',
     );
-    expect(peticion.request.method).toBe('POST');
-    expect(peticion.request.body).toEqual({
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({
       arguments: { headline: 'Un titular' },
     });
 
-    peticion.flush({ tool: 'detect_clickbait_lexical', server: 'tfg', status: 'ok' });
+    request.flush({ tool: 'detect_clickbait_lexical', server: 'tfg', status: 'ok' });
   });
 
   // El nombre lo declara el servidor MCP, no una lista de aquí. Sin escapar, un
   // espacio partiría la URL y la petición iría a otra ruta.
-  it('escapa el nombre de la herramienta en la URL', () => {
-    servicio.ejecutar('nombre raro/con barra', {}).subscribe();
+  it('escapes the tool name in the URL', () => {
+    service.execute('nombre raro/con barra', {}).subscribe();
 
-    const peticion = http.expectOne(
+    const request = http.expectOne(
       '/api/tools/nombre%20raro%2Fcon%20barra/execute',
     );
 
-    peticion.flush({ tool: 'nombre raro/con barra', server: 'tfg', status: 'ok' });
+    request.flush({ tool: 'nombre raro/con barra', server: 'tfg', status: 'ok' });
   });
 
   // Lo que sostiene el contrato: la herramienta falló, la petición no. Si esto
   // llegara por `error`, quien se suscribe perdería el `detail` que explica qué
   // pasó.
-  it('un fallo de la herramienta llega por next, no por error', () => {
-    const FALLO: ExecuteResult = {
+  it('a tool failure arrives through next, not through error', () => {
+    const FAILURE: ExecuteResult = {
       tool: 'get_nyt_news',
       server: 'tfg',
       status: 'error',
@@ -120,32 +120,32 @@ describe('ToolsService', () => {
       detail: 'La API de NYT respondió 503.',
     };
 
-    let recibido: ExecuteResult | undefined;
+    let received: ExecuteResult | undefined;
     let error: unknown;
-    servicio.ejecutar('get_nyt_news', { topic: 'clima' }).subscribe({
-      next: (respuesta) => {
-        recibido = respuesta;
+    service.execute('get_nyt_news', { topic: 'clima' }).subscribe({
+      next: (response) => {
+        received = response;
       },
-      error: (fallo: unknown) => {
-        error = fallo;
+      error: (failure: unknown) => {
+        error = failure;
       },
     });
 
-    http.expectOne('/api/tools/get_nyt_news/execute').flush(FALLO);
+    http.expectOne('/api/tools/get_nyt_news/execute').flush(FAILURE);
 
     expect(error).toBeUndefined();
-    expect(recibido?.status).toBe('error');
-    expect(recibido?.detail).toContain('503');
+    expect(received?.status).toBe('error');
+    expect(received?.detail).toContain('503');
   });
 
   // Y al revés: agotar la espera SÍ es un error de la llamada, y con un código
   // propio. Fundirlo con el `status: error` diría que el análisis falló, que es
   // justo lo que no se sabe (#113).
-  it('el 504 de espera agotada llega por el canal de error', () => {
-    let recibido: HttpErrorResponse | undefined;
-    servicio.ejecutar('detect_clickbait', { headline: 'Un titular' }).subscribe({
-      error: (fallo: HttpErrorResponse) => {
-        recibido = fallo;
+  it('the timeout 504 arrives through the error channel', () => {
+    let received: HttpErrorResponse | undefined;
+    service.execute('detect_clickbait', { headline: 'Un titular' }).subscribe({
+      error: (failure: HttpErrorResponse) => {
+        received = failure;
       },
     });
 
@@ -156,12 +156,12 @@ describe('ToolsService', () => {
         { status: 504, statusText: 'Gateway Timeout' },
       );
 
-    expect(recibido?.status).toBe(504);
+    expect(received?.status).toBe(504);
   });
 
-  it('no llama a la API hasta que alguien se suscribe', () => {
-    servicio.catalogo();
-    servicio.ejecutar('detect_clickbait', { headline: 'Un titular' });
+  it('does not call the API until someone subscribes', () => {
+    service.catalog();
+    service.execute('detect_clickbait', { headline: 'Un titular' });
 
     http.expectNone('/api/tools');
     http.expectNone('/api/tools/detect_clickbait/execute');

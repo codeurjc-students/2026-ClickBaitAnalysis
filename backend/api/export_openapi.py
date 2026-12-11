@@ -19,7 +19,7 @@ instala sólo ``requirements.txt`` (sin torch).
 El JSON resultante **se commitea**. Así el ``git diff`` de una pull request enseña
 qué cambió del contrato; generándolo en el build, ese cambio sería invisible en la
 revisión. Que la copia commiteada siga al día lo vigila
-``test_el_contrato_commiteado_esta_al_dia``.
+``test_the_committed_contract_is_up_to_date``.
 """
 
 import copy
@@ -31,21 +31,21 @@ from pydantic import TypeAdapter
 
 from backend.api.app import app
 from backend.integrations.nlp.outputs import (
-    Etiqueta,
-    SalidaIncoherencia,
-    SalidaLexica,
-    SalidaLineal,
+    IncoherenceOutput,
+    Label,
+    LexicalOutput,
+    LinearOutput,
 )
 
-RAIZ = Path(__file__).resolve().parents[2]
-DESTINO = RAIZ / "frontend" / "openapi.json"
+ROOT = Path(__file__).resolve().parents[2]
+DESTINATION = ROOT / "frontend" / "openapi.json"
 
 # Las formas conocidas del `data` de cada señal (#133).
 #
 # `SignalResult.data` es un diccionario libre A PROPÓSITO, para no perder
 # información y para que quepan señales que todavía no existen. El precio lo paga
 # quien lo consume, y lo estaba pagando DOS veces: estos `TypedDict` aquí, y
-# cuatro interfaces escritas a mano en `frontend/analisis/datos.ts`. Las mismas
+# cuatro interfaces escritas a mano en `frontend/analysis/data.ts`. Las mismas
 # formas, dos lenguajes, ningún vínculo — y ninguno de los dos guardianes del CI
 # veía esa duplicación.
 #
@@ -58,17 +58,17 @@ DESTINO = RAIZ / "frontend" / "openapi.json"
 # estas cuatro. Daría seguridad de tipos, pero el dominio pasaría a conocer cada
 # señal concreta y rompería el principio 1 de `domain.py` — hoy añadir una señal
 # no toca el dominio, y ésa es la propiedad que más costaría recuperar.
-FORMAS_DEL_DATA = (Etiqueta, SalidaLexica, SalidaLineal, SalidaIncoherencia)
+DATA_SHAPES = (Label, LexicalOutput, LinearOutput, IncoherenceOutput)
 
 # Dónde viven los esquemas en un documento OpenAPI. Pydantic apunta por defecto a
 # `#/$defs/...`, que es correcto en JSON Schema suelto y NO resuelve aquí.
-PLANTILLA_REF = "#/components/schemas/{model}"
+REF_TEMPLATE = "#/components/schemas/{model}"
 
 
-def _publicar_formas_del_data(contrato: dict[str, Any]) -> None:
+def _publish_data_shapes(contract: dict[str, Any]) -> None:
     """Añade las formas del ``data`` a ``components/schemas``, con los anidados.
 
-    El detalle que hay que tener en cuenta: ``SalidaLexica`` contiene ``Pista``, y
+    El detalle que hay que tener en cuenta: ``LexicalOutput`` contiene ``Cue``, y
     Pydantic mete los tipos anidados en un ``$defs`` **local al esquema**. Si se
     copiaran tal cual, el documento quedaría con un ``$ref`` colgando y el tipo
     generado saldría como ``unknown``: silencioso, y del tipo exacto de fallo que
@@ -78,26 +78,26 @@ def _publicar_formas_del_data(contrato: dict[str, Any]) -> None:
     apunten ya a ``components/schemas``, y subir los anidados ahí— en vez de
     reescribiendo cadenas después.
     """
-    destino = contrato["components"]["schemas"]
+    destination = contract["components"]["schemas"]
 
-    for tipo in FORMAS_DEL_DATA:
-        esquema = TypeAdapter(tipo).json_schema(ref_template=PLANTILLA_REF)
+    for kind in DATA_SHAPES:
+        schema = TypeAdapter(kind).json_schema(ref_template=REF_TEMPLATE)
 
-        for nombre, anidado in esquema.pop("$defs", {}).items():
+        for name, nested in schema.pop("$defs", {}).items():
             # Un choque de nombres sobrescribiría un esquema del contrato en
             # silencio. Es improbable y por eso mismo conviene que grite.
-            if nombre in destino and destino[nombre] != anidado:
+            if name in destination and destination[name] != nested:
                 raise ValueError(
-                    f"El tipo anidado «{nombre}» choca con un esquema que ya "
+                    f"El tipo anidado «{name}» choca con un esquema que ya "
                     f"existe en el contrato. Renombra uno de los dos."
                 )
-            destino[nombre] = anidado
+            destination[name] = nested
 
-        destino[tipo.__name__] = esquema
+        destination[kind.__name__] = schema
 
 
-def contrato() -> str:
-    """El texto exacto que debe estar en ``DESTINO``.
+def contract() -> str:
+    """El texto exacto que debe estar en ``DESTINATION``.
 
     Es una función y no está dentro de ``main`` porque el test compara contra
     ella: si el formato viviera sólo en el volcado, el test tendría que repetirlo
@@ -112,15 +112,15 @@ def contrato() -> str:
     # a partir de la primera llamada a esta función — o sea, un documento que
     # cambia según si el exportador ha corrido antes, y en la suite eso depende
     # del orden de los tests. Con la copia, esta función es pura.
-    documento = copy.deepcopy(app.openapi())
-    _publicar_formas_del_data(documento)
-    return json.dumps(documento, indent=2, ensure_ascii=False) + "\n"
+    document = copy.deepcopy(app.openapi())
+    _publish_data_shapes(document)
+    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
 def main() -> None:
-    texto = contrato()
-    DESTINO.write_text(texto, encoding="utf-8")
-    print(f"{DESTINO.relative_to(RAIZ)} · {len(texto)} bytes")
+    text = contract()
+    DESTINATION.write_text(text, encoding="utf-8")
+    print(f"{DESTINATION.relative_to(ROOT)} · {len(text)} bytes")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,151 @@
+<h1>Historial</h1>
+<p class="subtitulo">
+  Los análisis y las ejecuciones anteriores, del más reciente al más antiguo.
+  Cada entrada guarda la respuesta completa, así que volver a una no la
+  reejecuta.
+</p>
+
+<div class="filtros">
+  <p class="filtro">
+    <label for="filtro-kind">Tipo</label>
+    <select id="filtro-kind" (change)="filter('kind', $event)">
+      <option value="">Todos</option>
+      <option value="analysis">Análisis</option>
+      <option value="tool">Ejecuciones sueltas</option>
+    </select>
+  </p>
+
+  <p class="filtro">
+    <label for="filtro-verdict">Veredicto</label>
+    <select id="filtro-verdict" (change)="filter('verdict', $event)">
+      <option value="">Todos</option>
+      @for (value of verdicts; track value) {
+        <option [value]="value">{{ verdictName(value) }}</option>
+      }
+    </select>
+  </p>
+
+  <p class="filtro">
+    <label for="filtro-status">Ejecución</label>
+    <select id="filtro-status" (change)="filter('status', $event)">
+      <option value="">Todas</option>
+      @for (value of states; track value) {
+        <option [value]="value">{{ value }}</option>
+      }
+    </select>
+  </p>
+</div>
+
+<!--
+  Los dos últimos filtros NO son el mismo eje, y por eso están separados: el
+  veredicto dice qué concluyó el análisis y la ejecución si funcionó la
+  maquinaria. Un análisis puede acabar en «factual» con una de sus señales
+  caída.
+-->
+<p class="ayuda">
+  El veredicto es lo que concluyó el análisis; la ejecución, si la maquinaria
+  funcionó. Son preguntas distintas: un análisis puede concluir con una de sus
+  señales caída.
+</p>
+
+@if (loading()) {
+  <p class="cargando" role="status">Leyendo el historial…</p>
+}
+
+@if (error(); as failure) {
+  <p class="error" role="alert">{{ failure }}</p>
+  <button type="button" class="secundario" (click)="load()">Reintentar</button>
+}
+
+@if (page(); as data) {
+  <p class="cuenta" role="status">
+    @if (total() === 0) {
+      No hay ninguna entrada que case con el filtro.
+    } @else {
+      Mostrando {{ from() }}–{{ to() }} de {{ total() }}
+    }
+  </p>
+
+  @if (total() > 0) {
+    <table class="entradas">
+      <caption>
+        Entradas del historial, de la más reciente a la más antigua.
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Fecha</th>
+          <th scope="col">Tipo</th>
+          <th scope="col">Titular o herramienta</th>
+          <th scope="col">Veredicto</th>
+          <th scope="col">Ejecución</th>
+          <th scope="col">
+            <span class="oculto">Acciones</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (entry of entries(); track entry.id) {
+          <tr [attr.data-estado]="entry.status">
+            <td>{{ dateOf(entry) }}</td>
+            <td>{{ entry.kind === 'analysis' ? 'Análisis' : 'Herramienta' }}</td>
+            <td>
+              @if (entry.kind === 'tool') {
+                <code>{{ entry.tool }}</code>
+              }
+              @if (entry.headline) {
+                <!-- La página está en castellano y el titular puede no estarlo:
+                     su idioma sale de la respuesta guardada (#229). -->
+                <span class="titular" [lang]="language(entry)">{{ entry.headline }}</span>
+              }
+            </td>
+            <td>
+              @if (entry.verdict) {
+                {{ verdictName(entry.verdict) }}
+              } @else {
+                <span aria-hidden="true">—</span>
+              }
+            </td>
+            <td>{{ entry.status }}</td>
+            <td>
+              @if (entry.kind === 'analysis') {
+                <a class="accion" [routerLink]="['/analysis', entry.id]">
+                  Ver el análisis
+                </a>
+              } @else {
+                <button
+                  type="button"
+                  class="accion"
+                  (click)="toggle(entry.id)"
+                  [attr.aria-expanded]="open() === entry.id"
+                >
+                  {{ open() === entry.id ? 'Ocultar salida' : 'Ver salida' }}
+                </button>
+              }
+            </td>
+          </tr>
+
+          @if (open() === entry.id) {
+            <tr class="detalle">
+              <td colspan="6">
+                <pre class="crudo">{{ rawOf(entry) }}</pre>
+              </td>
+            </tr>
+          }
+        }
+      </tbody>
+    </table>
+  }
+
+  <!-- La poda es invisible, y ése es el problema: sin decirlo, faltar entradas
+       viejas se lee como que la aplicación perdió datos. -->
+  <p class="ayuda retencion">{{ retention(data.retention) }}</p>
+
+  <nav class="paginacion" aria-label="Paginación del historial">
+    <button type="button" [disabled]="!hasPrevious()" (click)="move(-1)">
+      ← Anteriores
+    </button>
+    <button type="button" [disabled]="!hasNext()" (click)="move(1)">
+      Siguientes →
+    </button>
+  </nav>
+}

@@ -33,11 +33,11 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from backend.agent import prompts
 from backend.analysis.domain import AnalyzeRequest
-from backend.analysis.orchestrator import analyze, precalentar
+from backend.analysis.orchestrator import analyze, preheat
 from backend.api import chat, history
 from backend.api.catalog import fetch_catalog
 from backend.api.execute import execute_tool
-from backend.api.ratelimit import RESPUESTA_429, limitar_peticiones
+from backend.api.ratelimit import RESPONSE_429, limit_requests
 from backend.api.schemas import (
     AgentInfo,
     AgentPrompt,
@@ -55,8 +55,8 @@ from backend.api.schemas import (
     RetentionPolicy,
 )
 from backend.config.settings import settings
-from backend.core.health import Salud, check_health
-from backend.core.logging import avisar_si_faltan_claves, configure_logging
+from backend.core.health import Health, check_health
+from backend.core.logging import configure_logging, warn_if_keys_missing
 
 # Las tres excepciones son vocabulario del MECANISMO, no de la fachada: viven
 # donde se lanzan (#137). Importarlas de `api.execute` las haría parecer suyas.
@@ -67,9 +67,9 @@ from backend.core.mcp.tools import (
     ToolTimeout,
 )
 from backend.integrations.llm.factory import (
-    disponibilidad,
-    ficha_efectiva,
-    grabacion,
+    availability,
+    effective_card,
+    recording,
 )
 
 log = structlog.get_logger()
@@ -91,7 +91,7 @@ async def lifespan(app: FastAPI):
         cors_origins=settings.cors_origins,
         preheat_models=settings.preheat_models,
     )
-    avisar_si_faltan_claves()
+    warn_if_keys_missing()
 
     # Precalentado BLOQUEANTE, a propósito (#125). Hacerlo en segundo plano
     # dejaría a uvicorn aceptando conexiones mientras los modelos cargan: las
@@ -100,12 +100,12 @@ async def lifespan(app: FastAPI):
     # orquestador de contenedores — el servicio no está *ready* hasta que lo
     # está — a cambio de un `start_period` generoso en el healthcheck de H4.
     if settings.preheat_models:
-        inicio = time.perf_counter()
-        tiempos = await precalentar()
+        start = time.perf_counter()
+        timings = await preheat()
         log.info(
             "api.preheat",
-            total_s=round(time.perf_counter() - inicio, 1),
-            **{k: round(v, 1) for k, v in tiempos.items()},
+            total_s=round(time.perf_counter() - start, 1),
+            **{k: round(v, 1) for k, v in timings.items()},
         )
 
     yield
@@ -134,7 +134,7 @@ app = FastAPI(
     # Repetirlo ruta por ruta era la otra opción, y envejece mal: la primera
     # ruta nueva que alguien añada se lo dejaría, y el contrato mentiría por
     # omisión justo donde se genera el cliente.
-    responses=RESPUESTA_429,
+    responses=RESPONSE_429,
 )
 
 # El limitador de velocidad (R12.4, #169) se registra ANTES que el de CORS, y
@@ -145,7 +145,7 @@ app = FastAPI(
 # se pudo contactar con la API» en vez del límite — el diagnóstico equivocado.
 # Hoy todo se sirve del mismo origen a través de Caddy y no se notaría; deja de
 # no notarse justo el día que eso cambie.
-app.middleware("http")(limitar_peticiones)
+app.middleware("http")(limit_requests)
 
 # `allow_credentials` concede permiso para que viajen cookies, autenticación
 # HTTP y certificados de cliente en peticiones de otro origen (por defecto el
@@ -191,17 +191,17 @@ async def post_analyze(request: AnalyzeRequest) -> AnalyzeResult:
     El `id` puede ser `null` —el registro falla y el análisis sigue siendo
     válido—, así que quien lo consuma tiene que funcionar sin él.
     """
-    respuesta = await analyze(request)
+    response = await analyze(request)
 
     entry_id = await history.record(
         kind=HistoryKind.ANALYSIS,
         origin=Origin.API,
-        status="ok" if respuesta.has_any_result else "error",
-        payload=respuesta.model_dump(mode="json"),
-        headline=respuesta.headline,
-        verdict=respuesta.verdict.value,
+        status="ok" if response.has_any_result else "error",
+        payload=response.model_dump(mode="json"),
+        headline=response.headline,
+        verdict=response.verdict.value,
     )
-    return AnalyzeResult(id=entry_id, analysis=respuesta)
+    return AnalyzeResult(id=entry_id, analysis=response)
 
 
 @app.get("/tools", response_model=CatalogResponse, tags=["catálogo"])
@@ -269,7 +269,7 @@ async def post_execute(name: str, request: ExecuteRequest) -> ExecuteResponse:
     conexión llegaba dentro de un `ExceptionGroup` y nadie lo capturaba.
     """
     try:
-        respuesta = await execute_tool(name, request.arguments)
+        response = await execute_tool(name, request.arguments)
     except ToolNotFound:
         raise HTTPException(
             status_code=404, detail=f"No hay ninguna herramienta llamada '{name}'."
@@ -284,7 +284,7 @@ async def post_execute(name: str, request: ExecuteRequest) -> ExecuteResponse:
         ) from None
     except InvalidArguments as exc:
         # Con la forma de FastAPI, que es la que publica el contrato
-        # (`HTTPValidationError`) y la única que lee `detalleDeValidacion`.
+        # (`HTTPValidationError`) y la única que lee `validationDetail`.
         # Hasta la revisión de antes de congelar salía como cadena, y Sistema
         # enseñaba la frase genérica sin decir qué argumento no encajaba.
         raise HTTPException(
@@ -309,16 +309,16 @@ async def post_execute(name: str, request: ExecuteRequest) -> ExecuteResponse:
     # Las señales de análisis reciben el titular como argumento, así que se saca
     # de ahí: la entrada se ve en la lista con su titular en vez de con un hueco.
     # Las herramientas que no lo llevan (health_check, get_nyt_news) quedan a None.
-    titular = request.arguments.get("headline")
+    headline = request.arguments.get("headline")
     await history.record(
         kind=HistoryKind.TOOL,
         origin=Origin.API,
-        status=respuesta.status.value,
-        payload=respuesta.model_dump(mode="json"),
+        status=response.status.value,
+        payload=response.model_dump(mode="json"),
         tool=name,
-        headline=titular if isinstance(titular, str) else None,
+        headline=headline if isinstance(headline, str) else None,
     )
-    return respuesta
+    return response
 
 
 @app.get("/history", response_model=HistoryPage, tags=["historial"])
@@ -399,7 +399,7 @@ async def get_history(
     faltan los análisis viejos y acotar el selector de fechas sin cablear los
     números.
     """
-    filas, total = await history.query(
+    rows, total = await history.query(
         limit,
         offset,
         kind=kind,
@@ -410,7 +410,7 @@ async def get_history(
         until=until,
     )
     return HistoryPage(
-        items=[HistoryEntry(**fila) for fila in filas],
+        items=[HistoryEntry(**row) for row in rows],
         total=total,
         limit=limit,
         offset=offset,
@@ -444,7 +444,7 @@ async def get_history_entry(entry_id: int) -> HistoryEntry:
     las señales remotas no son deterministas.
 
     Habilita volver a un resultado desde el historial (#129) y una futura ruta
-    `/analisis/:id` en la SPA, que #127 dejó preparada: su bloque de resultados
+    `/analysis/:id` en la SPA, que #127 dejó preparada: su bloque de resultados
     recibe el análisis como entrada, así que esa pantalla sólo tendría que
     resolverlo desde aquí y alimentar al mismo componente.
 
@@ -453,16 +453,16 @@ async def get_history_entry(entry_id: int) -> HistoryEntry:
     el único que puede servir también a la fachada MCP, donde no hay códigos de
     estado. Un id no entero da **422** antes de llegar a la base, por la firma.
     """
-    fila = await history.get(entry_id)
-    if fila is None:
+    row = await history.get(entry_id)
+    if row is None:
         raise HTTPException(
             status_code=404, detail=f"No hay ninguna entrada con id {entry_id}."
         )
-    return HistoryEntry(**fila)
+    return HistoryEntry(**row)
 
 
 @app.get("/health", tags=["operación"])
-async def get_health() -> Salud:
+async def get_health() -> Health:
     """Estado de las integraciones externas.
 
     Sondea cada API con una petición ligera y agrega: `ok` si todas responden,
@@ -505,16 +505,14 @@ async def post_chat(request: ChatRequest) -> ChatAccepted:
     su turno en `queued`, y con la cola llena también es 503. No se guarda en
     el historial, que es de `/analyze` (decidido al definir H5).
     """
-    config = chat.configuracion()
-    estado = await disponibilidad()
-    if config is None or estado.status != "available":
-        raise HTTPException(status_code=503, detail=estado.detail)
+    config = chat.configuration()
+    state = await availability()
+    if config is None or state.status != "available":
+        raise HTTPException(status_code=503, detail=state.detail)
 
     try:
-        trabajo = chat.obtener_trabajos().lanzar(
-            request.message, request.history, config
-        )
-    except chat.ColaLlena:
+        job = chat.get_jobs().launch(request.message, request.history, config)
+    except chat.QueueFull:
         raise HTTPException(
             status_code=503,
             detail=(
@@ -522,35 +520,35 @@ async def post_chat(request: ChatRequest) -> ChatAccepted:
                 "en espera. Vuelve a intentarlo en un momento."
             ),
         ) from None
-    return ChatAccepted(id=trabajo.id)
+    return ChatAccepted(id=job.id)
 
 
 # Declarado por lo mismo que el del historial: aquí el 404 es funcionamiento
 # NORMAL, porque las conversaciones terminadas caducan.
-CONVERSACION_404: dict[int | str, dict[str, str]] = {
+CONVERSATION_404: dict[int | str, dict[str, str]] = {
     404: {"description": "No hay ninguna conversación con ese id, o caducó."}
 }
 
 
-def _conversacion(job_id: str) -> chat.Trabajo:
+def _conversation(job_id: str) -> chat.Job:
     """La conversación de la ruta, o 404. Es una dependencia para que la ruta
     de eventos responda 404 ANTES de abrir el stream, no a mitad."""
-    trabajo = chat.obtener_trabajos().leer(job_id)
-    if trabajo is None:
+    job = chat.get_jobs().read(job_id)
+    if job is None:
         raise HTTPException(
             status_code=404,
             detail="No hay ninguna conversación con ese id; puede que haya caducado.",
         )
-    return trabajo
+    return job
 
 
 @app.get(
     "/chat/{job_id}",
     response_model=ChatJob,
     tags=["asistente"],
-    responses=CONVERSACION_404,
+    responses=CONVERSATION_404,
 )
-async def get_chat(trabajo: Annotated[chat.Trabajo, Depends(_conversacion)]) -> ChatJob:
+async def get_chat(job: Annotated[chat.Job, Depends(_conversation)]) -> ChatJob:
     """Una conversación tal como está ahora: su estado, la traza hasta este
     momento y, al terminar, cómo acabó.
 
@@ -562,17 +560,17 @@ async def get_chat(trabajo: Annotated[chat.Trabajo, Depends(_conversacion)]) -> 
     Una conversación terminada se guarda un rato y después **caduca** (404):
     vive en memoria, no en el historial.
     """
-    return chat.como_respuesta(trabajo)
+    return chat.as_response(job)
 
 
 @app.get(
     "/chat/{job_id}/events",
     response_class=EventSourceResponse,
     tags=["asistente"],
-    responses=CONVERSACION_404,
+    responses=CONVERSATION_404,
 )
 async def get_chat_events(
-    trabajo: Annotated[chat.Trabajo, Depends(_conversacion)],
+    job: Annotated[chat.Job, Depends(_conversation)],
 ) -> AsyncIterator[ServerSentEvent]:
     """La misma conversación, **en vivo**: se manda según cambia, sin sondear.
 
@@ -587,8 +585,8 @@ async def get_chat_events(
     último `job`. Quien no pueda escuchar puede sondear `GET /chat/{id}`: los
     datos son los mismos.
     """
-    async for evento in chat.eventos(trabajo):
-        yield evento
+    async for event in chat.events(job):
+        yield event
 
 
 @app.get("/agent", response_model=AgentInfo, tags=["asistente"])
@@ -610,11 +608,11 @@ async def get_agent() -> AgentInfo:
       interfaz recorte antes de enviar en vez de recibir un 422 (#191).
     """
     return AgentInfo(
-        availability=await disponibilidad(),
-        model_card=ficha_efectiva(),
-        recording=grabacion(),
+        availability=await availability(),
+        model_card=effective_card(),
+        recording=recording(),
         prompt=AgentPrompt(
-            name=settings.llm_prompt, text=prompts.cargar(settings.llm_prompt)
+            name=settings.llm_prompt, text=prompts.load(settings.llm_prompt)
         ),
         max_history_chars=settings.chat_max_history_chars,
     )

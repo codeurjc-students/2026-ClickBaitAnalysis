@@ -30,7 +30,7 @@ from jsonschema import Draft7Validator
 from mcp.shared.exceptions import McpError
 from mcp.types import CallToolResult, TextContent, Tool
 
-from backend.core.errores import describir_error, no_previsto
+from backend.core.errors import describe_error, unexpected
 from backend.core.mcp.session import open_session
 from backend.core.models import ToolResult
 
@@ -67,12 +67,12 @@ class ServerUnavailable(Exception):
 
 
 # Lo que dice que un servidor no responde, y no que la herramienta haya fallado.
-# Son las familias que ve el catálogo con un servidor caído (`core/errores.py`):
+# Son las familias que ve el catálogo con un servidor caído (`core/errors.py`):
 # la conexión rechazada o un nombre que no existe (`TransportError`), un servicio
 # que la rechaza (`HTTPStatusError`, el 421) y una ruta que no es MCP
 # (`McpError`). Cualquier otra excepción sigue subiendo: sería un fallo nuestro,
 # y esconderlo como una caída lo taparía.
-_NO_RESPONDE = (httpx.TransportError, httpx.HTTPStatusError, McpError)
+_NOT_RESPONDING = (httpx.TransportError, httpx.HTTPStatusError, McpError)
 
 
 @dataclass(frozen=True)
@@ -117,7 +117,7 @@ async def execute_tool(
     **Nada se lanza desde dentro de la sesión.** La sesión MCP abre un *task
     group* de anyio, y anyio envuelve en un ``ExceptionGroup`` lo que se lance
     ahí dentro: un ``except InvalidArguments`` de quien llame no lo capturaría.
-    Por eso ``_intentar`` **devuelve** lo que ha pasado y es aquí, ya fuera,
+    Por eso ``_attempt`` **devuelve** lo que ha pasado y es aquí, ya fuera,
     donde se decide qué excepción sale.
 
     **Un servidor que no responde se salta** (R1.8, #292): se registra y se
@@ -126,11 +126,11 @@ async def execute_tool(
     la herramienta no estaba en ninguno de los que respondieron y alguno no
     respondió, sale ``ServerUnavailable``, no ``ToolNotFound``.
     """
-    no_respondieron: list[str] = []
+    unresponsive: list[str] = []
     for url in servers:
-        intento = None
+        attempt = None
         try:
-            intento = await _intentar(url, name, arguments, timeout)
+            attempt = await _attempt(url, name, arguments, timeout)
 
         # `except*` y no `except`: lo que sale de la sesión viene envuelto DOS
         # veces —un task group de anyio por capa, `streamable_http_client` y
@@ -165,32 +165,32 @@ async def execute_tool(
             raise ToolTimeout(name) from None
         # Un servidor que no responde no es el final de la búsqueda (R1.8). El
         # `continue` va fuera: Python no lo admite dentro de un `except*`.
-        except* _NO_RESPONDE as grupo:
+        except* _NOT_RESPONDING as group:
             log.warning(
                 "tool.execute.unreachable",
                 tool=name,
                 url=url,
-                motivo=describir_error(grupo),
+                motivo=describe_error(group),
             )
-            no_respondieron.append(url)
+            unresponsive.append(url)
 
-        if url in no_respondieron:
+        if url in unresponsive:
             continue
-        if intento is None:
+        if attempt is None:
             continue  # esta herramienta no está en este servidor
 
-        problemas, resultado, servidor = intento
-        if problemas:
-            raise InvalidArguments(problemas)
-        if resultado is None:
-            # `_intentar` devuelve resultado siempre que no haya problemas, pero
+        problems, result, server = attempt
+        if problems:
+            raise InvalidArguments(problems)
+        if result is None:
+            # `_attempt` devuelve resultado siempre que no haya problemas, pero
             # eso es un acuerdo entre las dos funciones que la tupla no expresa.
             # Si alguien rompe el acuerdo, mejor aquí que tres marcos más abajo.
             raise RuntimeError(f"«{name}» no devolvió resultado ni problemas.")
 
-        return _leer(resultado, name, servidor)
+        return _read(result, name, server)
 
-    if no_respondieron:
+    if unresponsive:
         raise ServerUnavailable(name)
     raise ToolNotFound(name)
 
@@ -210,12 +210,12 @@ async def discover_all(
     consumidor querrá lo mismo sin volver a escribirlo.
     """
     return await asyncio.gather(
-        *(_consultar(url, timeout) for url in servers),
+        *(_discover_one(url, timeout) for url in servers),
         return_exceptions=True,
     )
 
 
-async def _consultar(url: str, timeout: float) -> ServerCatalog:
+async def _discover_one(url: str, timeout: float) -> ServerCatalog:
     """Abre una sesión MCP, se presenta y pide el catálogo de ese servidor.
 
     El ``asyncio.timeout`` es el que hace verdad el corte: que un servidor lento
@@ -229,24 +229,24 @@ async def _consultar(url: str, timeout: float) -> ServerCatalog:
     """
     async with (
         asyncio.timeout(timeout),
-        open_session(url, timeout) as (session, inicializacion),
+        open_session(url, timeout) as (session, initialization),
     ):
-        listado = await session.list_tools()
+        listing = await session.list_tools()
 
     return ServerCatalog(
         url=url,
-        server=inicializacion.serverInfo.name,
-        tools=list(listado.tools),
+        server=initialization.serverInfo.name,
+        tools=list(listing.tools),
     )
 
 
-async def _intentar(
+async def _attempt(
     url: str, name: str, arguments: dict, timeout: float
 ) -> tuple[str | None, CallToolResult | None, str] | None:
     """Busca la herramienta en un servidor y, si está, la valida y la invoca.
 
-    Devuelve ``None`` si no la tiene. Si la tiene, ``(problemas, resultado,
-    servidor)``: con ``problemas`` los argumentos no pasaron la validación y no
+    Devuelve ``None`` si no la tiene. Si la tiene, ``(problems, result,
+    server)``: con ``problemas`` los argumentos no pasaron la validación y no
     se llegó a invocar nada.
 
     El ``asyncio.timeout`` acota **la operación entera** —handshake, catálogo y
@@ -262,21 +262,21 @@ async def _intentar(
     """
     async with (
         asyncio.timeout(timeout),
-        open_session(url, timeout) as (session, inicializacion),
+        open_session(url, timeout) as (session, initialization),
     ):
         tools = {t.name: t for t in (await session.list_tools()).tools}
         if name not in tools:
             return None
 
-        servidor = inicializacion.serverInfo.name
-        problemas = _problemas(arguments, tools[name])
-        if problemas:
-            return problemas, None, servidor
+        server = initialization.serverInfo.name
+        problems = _problems(arguments, tools[name])
+        if problems:
+            return problems, None, server
 
-        return None, await session.call_tool(name, arguments), servidor
+        return None, await session.call_tool(name, arguments), server
 
 
-def _problemas(arguments: dict, tool: Tool) -> str | None:
+def _problems(arguments: dict, tool: Tool) -> str | None:
     """Valida los argumentos contra el ``inputSchema``; None si están bien.
 
     **Se valida antes de invocar** (R4.5), contra el esquema que el propio
@@ -288,19 +288,19 @@ def _problemas(arguments: dict, tool: Tool) -> str | None:
     rellena un formulario prefiere corregirlo de una vez a descubrirlos de uno
     en uno.
     """
-    errores = sorted(
+    errors = sorted(
         Draft7Validator(tool.inputSchema).iter_errors(arguments),
         key=lambda e: list(e.path),
     )
-    if not errores:
+    if not errors:
         return None
 
     return "; ".join(
-        f"{'.'.join(str(p) for p in e.path) or '(raíz)'}: {e.message}" for e in errores
+        f"{'.'.join(str(p) for p in e.path) or '(raíz)'}: {e.message}" for e in errors
     )
 
 
-def _leer(resultado: CallToolResult, name: str, servidor: str) -> Invocation:
+def _read(result: CallToolResult, name: str, server: str) -> Invocation:
     """Traduce la respuesta del protocolo al resultado neutro.
 
     ``isError`` es fiable desde que las herramientas **lanzan** en vez de
@@ -308,37 +308,33 @@ def _leer(resultado: CallToolResult, name: str, servidor: str) -> Invocation:
     un resultado válido y aquí no habría forma de distinguirlos.
 
     **Del texto de un fallo sólo sale la frase que redactó la herramienta**
-    (R12.7, #301): ver `_publicable`. Todo resultado va de aquí a
+    (R12.7, #301): ver `_publishable`. Todo resultado va de aquí a
     `/tools/{name}/execute` y a la traza y el modelo del agente, así que es el
     único sitio donde decidirlo para los dos.
     """
-    if resultado.isError:
+    if result.isError:
         # El contenido de MCP es una unión —texto, imagen, audio, recurso— y
         # sólo el de texto tiene `.text`. Leerlo a ciegas funcionaba porque
         # nuestras tools sólo devuelven texto, pero un servidor ajeno que
         # respondiera con otra cosa habría reventado aquí en vez de informar.
-        primero = resultado.content[0] if resultado.content else None
-        motivo = (
-            primero.text if isinstance(primero, TextContent) else "Error desconocido"
-        )
+        first = result.content[0] if result.content else None
+        reason = first.text if isinstance(first, TextContent) else "Error desconocido"
         # El texto tal cual llegó, para quien depure: lo que se publica, abajo,
         # puede ser otra frase.
-        log.warning("tool.execute.failed", tool=name, motivo=motivo)
+        log.warning("tool.execute.failed", tool=name, motivo=reason)
         return Invocation(
-            server=servidor, result=ToolResult.fail(_publicable(motivo, name))
+            server=server, result=ToolResult.fail(_publishable(reason, name))
         )
 
-    return Invocation(
-        server=servidor, result=ToolResult.ok(resultado.structuredContent)
-    )
+    return Invocation(server=server, result=ToolResult.ok(result.structuredContent))
 
 
 # La cabecera con que empieza el texto de un `ValidationError` de Pydantic: «1
 # validation error for get_guardian_newsArguments», «2 validation errors for…».
-_ERROR_DE_PYDANTIC = re.compile(r"\d+ validation errors? for ")
+_PYDANTIC_ERROR = re.compile(r"\d+ validation errors? for ")
 
 
-def _publicable(motivo: str, name: str) -> str:
+def _publishable(reason: str, name: str) -> str:
     """Lo que se puede publicar del texto de un fallo: la frase de la herramienta.
 
     FastMCP antepone «Error executing tool <nombre>: », en inglés, a todo lo que
@@ -366,9 +362,9 @@ def _publicable(motivo: str, name: str) -> str:
     `ToolError`. Si una versión nueva lanzara otra cosa con el mismo prefijo,
     saldría entera.
     """
-    prefijo = f"Error executing tool {name}: "
-    if motivo.startswith(prefijo):
-        frase = motivo.removeprefix(prefijo)
-        if not _ERROR_DE_PYDANTIC.match(frase):
-            return frase
-    return f"La herramienta {no_previsto()}."
+    prefix = f"Error executing tool {name}: "
+    if reason.startswith(prefix):
+        sentence = reason.removeprefix(prefix)
+        if not _PYDANTIC_ERROR.match(sentence):
+            return sentence
+    return f"La herramienta {unexpected()}."

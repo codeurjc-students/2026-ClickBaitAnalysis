@@ -6595,16 +6595,16 @@ El coste es el arranque en frío, **~36 s** hasta la primera respuesta, de los q
 | Fecha | 2026-09-25 |
 | Máquinas | las de arriba; OpenSSH 9.6p1 en las dos |
 | Modelo | `qwen3.5:27b`, ID `7653528ba5cb`, con `num_ctx` 8192 |
-| Sesión | [`despliegue/maquina2/gpu-sesion`](../despliegue/maquina2/gpu-sesion), sha256 `6ad6a751d636…`, instalado en `~/bin` de la máquina 2 |
+| Sesión | [`despliegue/maquina2/gpu-sesion`](../deployment/machine2/gpu-sesion), sha256 `6ad6a751d636…`, instalado en `~/bin` de la máquina 2 |
 | Código | el commit `7721f20` de `dev`, más los ficheros de esta PR |
 | Guiones | [`spikes/tunel_restricciones.sh`](../spikes/tunel_restricciones.sh) y [`spikes/latencia_tunel.sh`](../spikes/latencia_tunel.sh), lanzados desde WSL |
 
 **El montaje.** En la máquina 2, una clave ed25519 dedicada, `tunel_ollama`, sin frase de paso porque la usa `gpu-sesion`. En la máquina 1, un usuario de sistema, `tunel`, con shell `nologin` y contraseña `*`: sin contraseña válida, pero no bloqueada, porque una cuenta bloqueada (`!`, lo que pone `useradd`) puede rechazar también las claves según PAM. Lo que puede hacer está acotado **en dos sitios**:
 
 - en su `authorized_keys`: `restrict,port-forwarding,permitlisten="172.17.0.1:11434"`;
-- en `sshd`, con un bloque `Match User tunel` en [`despliegue/maquina1/70-tunel.conf`](../despliegue/maquina1/70-tunel.conf): sólo reenvío remoto, `GatewayPorts clientspecified`, escucha limitada a esa dirección, `PermitOpen none`, sin TTY y con `ForceCommand /usr/sbin/nologin`.
+- en `sshd`, con un bloque `Match User tunel` en [`despliegue/maquina1/70-tunel.conf`](../deployment/machine1/70-tunel.conf): sólo reenvío remoto, `GatewayPorts clientspecified`, escucha limitada a esa dirección, `PermitOpen none`, sin TTY y con `ForceCommand /usr/sbin/nologin`.
 
-No es redundancia de adorno. Si alguien quita una de las dos, la otra sigue cerrando; y cada una alcanza lo que la otra no: `GatewayPorts` sólo se puede dar en `sshd`, y `restrict` quita de un golpe todo lo que la clave no nombre. El riesgo que queda es el de una clave sin frase de paso en una máquina compartida: quien entrara en la cuenta de la máquina 2 podría, **mientras el túnel verdadero está cerrado**, hacerse pasar por Ollama ante la API. Está acotado por diseño: el veredicto nunca sale del texto del modelo (R13.4). La cuenta y la configuración de `sshd` las creó el autor a mano; el procedimiento completo, con sus comprobaciones, está en [`despliegue/README.md`](../despliegue/README.md).
+No es redundancia de adorno. Si alguien quita una de las dos, la otra sigue cerrando; y cada una alcanza lo que la otra no: `GatewayPorts` sólo se puede dar en `sshd`, y `restrict` quita de un golpe todo lo que la clave no nombre. El riesgo que queda es el de una clave sin frase de paso en una máquina compartida: quien entrara en la cuenta de la máquina 2 podría, **mientras el túnel verdadero está cerrado**, hacerse pasar por Ollama ante la API. Está acotado por diseño: el veredicto nunca sale del texto del modelo (R13.4). La cuenta y la configuración de `sshd` las creó el autor a mano; el procedimiento completo, con sus comprobaciones, está en [`despliegue/README.md`](../deployment/README.md).
 
 **Lo que no se veía: el `Match` de un fichero incluido acaba donde acaba el fichero.** `sshd_config` incluye `sshd_config.d/*.conf` en su línea 12, **antes** del resto de su configuración, y un bloque `Match` abarca todo lo que viene detrás hasta el siguiente. Si se hubiera extendido más allá del fichero incluido, `UsePAM` y `Subsystem` habrían quedado dentro del bloque —`sshd -t` habría fallado— y `vmuser` habría heredado las restricciones. Se comprobó **antes de recargar**: `sshd -t` válido y, con `sshd -T -C`, la configuración efectiva de cada usuario. `tunel` sale con las restricciones y `vmuser` exactamente como antes: `gatewayports no`, `permitlisten any`, `x11forwarding yes`, `forcecommand none`. Recargar sin mirarlo habría sido apostar el acceso a la máquina.
 
@@ -6882,12 +6882,12 @@ La segunda issue de H5, y el núcleo de R13: [`backend/agent/`](../backend/agent
 
 #### Qué hay
 
-- **[`agente.py`](../backend/agent/agente.py)**, con `responder(consulta, historial, config, al_paso)`:
+- **[`agente.py`](../backend/agent/agent.py)**, con `responder(consulta, historial, config, al_paso)`:
   - **Recibe su configuración** —backend, servidores, prompt, dos cortes, seis vueltas y `think`— y no lee `settings`, por la regla de #119. `tests/test_arquitectura.py` lo vigila: la regla pasa a ir por ruta, con `agent` sin ninguna excepción. La montará la API en #189, y con ella llegará el ajuste que elige el prompt; añadirlo ahora habría sido un ajuste sin nadie que lo leyera.
   - **Descubre el catálogo una vez por consulta y ejecuta cada herramienta en el servidor que la publicó.** Buscarla en todos no sirve: `execute_tool` los recorre en orden, y un servidor caído delante lo hace fallar antes de llegar al bueno. Está comprobado —sale un `ExceptionGroup` con `McpError` dentro— y un test lo deja escrito. *(Revisado en #292: `execute_tool` ya salta el servidor que no responde (R1.8), y el test comprueba ahora eso. El agente sigue pasándole una sola URL, porque el catálogo ya dice dónde está cada herramienta y preguntar a los demás costaría una conexión por servidor. Ver «Los huecos de código del repaso de requisitos».)*
   - **Un error de una herramienta vuelve al modelo** como resultado, para que corrija los argumentos o lo cuente, y va a la traza como mensaje público. Lo imprevisto se registra entero antes de publicar la frase (#89), y un test afirma que el texto de la excepción no está ni en la traza ni en lo que lee el modelo.
   - **Como mucho seis vueltas**, como el spike. Agotadas, termina con la traza entera y sin narración, y las tarjetas salen igual (R6.13).
-- **[`traza.py`](../backend/agent/traza.py)**: cada vuelta del modelo, con sus medidas, y cada llamada, con su resultado **entero**, que es de donde salen las tarjetas y no del texto del modelo (R13.4). `al_paso` avisa de cada paso según ocurre y no sabe quién escucha: la API lo usará para que la traza crezca mientras la interfaz sondea.
+- **[`traza.py`](../backend/agent/trace.py)**: cada vuelta del modelo, con sus medidas, y cada llamada, con su resultado **entero**, que es de donde salen las tarjetas y no del texto del modelo (R13.4). `al_paso` avisa de cada paso según ocurre y no sabe quién escucha: la API lo usará para que la traza crezca mientras la interfaz sondea.
 - **[`prompts/`](../backend/agent/prompts/)**: `03-estricto` y `04-preciso`, versionados (R13.5), copiados del spike con **una corrección**: los dos llamaban «zero-shot» a `detect_clickbait`, que dejó de serlo en #115. Es el error que #183 arregló en los docstrings, pero en el texto que el modelo lee primero. Un test afirma que ningún prompt lo dice, y con los del spike habría fallado.
 
 #### La aceptación, en dos sesiones
@@ -6979,7 +6979,7 @@ Lo destapó la aceptación de #188: con «Analiza a fondo el titular 'You Won't 
 
 #### Dónde se corta
 
-En un tipo, **`TextoOpcional`**, en [`core/texto.py`](../backend/core/texto.py): un `str | None` que convierte en `None` un texto vacío, en blanco o que sea **sólo** «None» o «null», sin distinguir mayúsculas. Todo lo demás pasa intacto: «None of Us Knew» es un titular. Se usa en cuatro sitios, y por eso es uno y no cuatro copias:
+En un tipo, **`TextoOpcional`**, en [`core/texto.py`](../backend/core/text.py): un `str | None` que convierte en `None` un texto vacío, en blanco o que sea **sólo** «None» o «null», sin distinguir mayúsculas. Todo lo demás pasa intacto: «None of Us Knew» es un titular. Se usa en cuatro sitios, y por eso es uno y no cuatro copias:
 
 - **`AnalyzeRequest.content`**, en el dominio: por ahí pasan las dos fachadas, `POST /analyze` y `analyze_headline`, así que se corta una vez para las dos;
 - el **`topic`** de `get_nyt_news` y `get_guardian_news`, que con «None» buscaban noticias sobre la palabra;
@@ -7510,7 +7510,7 @@ bash spikes/ollama_registro.sh
 
 #### Cómo se enciende y se apaga, escrito
 
-Al preparar la release se vio que no estaba escrito en ningún sitio cómo se opera el sistema. [`despliegue/README.md`](../despliegue/README.md) explicaba cómo instalar el túnel y `gpu-sesion`, pero no el día a día, y los comandos de la prueba de arriba estaban en una carpeta temporal. Ahora tiene una sección, «El día a día», con el orden —primero la máquina 1, después la sesión de GPU, y al terminar se cierra la sesión y se comprueba que la GPU queda libre— y los comandos para desplegar y parar la máquina 1 y para abrir y cerrar la sesión, con una terminal delante o sin ella.
+Al preparar la release se vio que no estaba escrito en ningún sitio cómo se opera el sistema. [`despliegue/README.md`](../deployment/README.md) explicaba cómo instalar el túnel y `gpu-sesion`, pero no el día a día, y los comandos de la prueba de arriba estaban en una carpeta temporal. Ahora tiene una sección, «El día a día», con el orden —primero la máquina 1, después la sesión de GPU, y al terminar se cierra la sesión y se comprueba que la GPU queda libre— y los comandos para desplegar y parar la máquina 1 y para abrir y cerrar la sesión, con una terminal delante o sin ella.
 
 Se probaron como quedaron escritos:
 
@@ -7858,7 +7858,7 @@ Se publicó en la issue antes de ejecutar nada ([comentario](https://github.com/
 
 #### Con el código de producción
 
-[`backend/evaluation/eval_veredicto.py`](../backend/evaluation/eval_veredicto.py) pasa cada par titular–cuerpo de Webis-17 (`validation170630`), los mismos con los que #92 calibró el umbral, por `analyze()` del orquestador. Las similitudes que #92 guardó se calcularon con el cuerpo entero, y producción lo recorta a 1.000 caracteres antes de comparar (`IncoherenceDetector._lead`): reutilizarlas habría medido otro sistema. El resultado de cada par se guarda en `var/`, con una huella del código y los datos de las señales, el orquestador y los modelos, así que repetir el informe tarda segundos y una caché de otro sistema no se cuela. La etiqueta humana es la de clickbait de Webis (`truthMean`): no hay una de engaño, la misma limitación que en #92.
+[`backend/evaluation/eval_veredicto.py`](../backend/evaluation/eval_verdict.py) pasa cada par titular–cuerpo de Webis-17 (`validation170630`), los mismos con los que #92 calibró el umbral, por `analyze()` del orquestador. Las similitudes que #92 guardó se calcularon con el cuerpo entero, y producción lo recorta a 1.000 caracteres antes de comparar (`IncoherenceDetector._lead`): reutilizarlas habría medido otro sistema. El resultado de cada par se guarda en `var/`, con una huella del código y los datos de las señales, el orquestador y los modelos, así que repetir el informe tarda segundos y una caché de otro sistema no se cuela. La etiqueta humana es la de clickbait de Webis (`truthMean`): no hay una de engaño, la misma limitación que en #92.
 
 | Condiciones | |
 |---|---|
@@ -7971,7 +7971,7 @@ Con otro modelo, `ficha_efectiva` deja de publicar las medidas, porque eran de o
 
 #### El 0,5 del lineal se queda fuera
 
-La issue no lo incluía, y el autor preguntó si se podía calibrar como el de la incoherencia. Antes de decidir se midió si moverlo cambia algo, con [`backend/evaluation/eval_umbral_lineal.py`](../backend/evaluation/eval_umbral_lineal.py):
+La issue no lo incluía, y el autor preguntó si se podía calibrar como el de la incoherencia. Antes de decidir se midió si moverlo cambia algo, con [`backend/evaluation/eval_umbral_lineal.py`](../backend/evaluation/eval_linear_threshold.py):
 
 | Condiciones | |
 |---|---|
@@ -8170,7 +8170,7 @@ Así `validation170630`, el corpus de las evaluaciones grandes (#92, #121, #124)
 |---|---|
 | Fecha | 2026-10-06, publicado en la issue de 14:31 a 14:38; repetido el 7 oct sobre `6d21055`, con las mismas cifras |
 | Máquina | WSL (Ubuntu) en el PC de sobremesa, Python 3.12.3 y scikit-learn 1.9.0; sólo CPU |
-| Guion | [`backend/evaluation/eval_reentreno.py`](../backend/evaluation/eval_reentreno.py), con el umbral en 0,5 |
+| Guion | [`backend/evaluation/eval_reentreno.py`](../backend/evaluation/eval_retraining.py), con el umbral en 0,5 |
 
 ```bash
 .venv/bin/python -m backend.evaluation.splits webis
@@ -8250,7 +8250,7 @@ El mejor corte, 0,40, sube el F1 medio 0,001, lejos del +0,01 que pedía la regl
 - **`linear.vectorizar()` replica `TfidfVectorizer`** con sus valores por defecto —cuántas veces aparece cada rasgo por su idf, y el vector normalizado a longitud 1— sin `sklearn` en ejecución, como desde E5-07: la señal sigue sin dependencias.
 - **La paridad, vigilada**: `train_linear.py` guarda en el JSON una `comprobacion` con los diez primeros titulares de cada `dev` y la probabilidad que les da `sklearn`, y `tests/integrations/test_lineal.py` exige que la señal dé lo mismo, con una tolerancia de 1e-9. Si alguien cambia `rasgos()` sin reentrenar, falla.
 - **El JSON**: 667 KB con 10.812 rasgos (antes 390), el peso y el idf de cada uno, y el intercepto (−1,494). Se regenera con `python -m backend.evaluation.train_linear`.
-- **El lineal de antes, congelado** en [`backend/evaluation/lineal_pistas.py`](../backend/evaluation/lineal_pistas.py), con una copia de sus pesos. `eval_featurizado`, `eval_acoplamiento` y `eval_umbral_lineal` lo importan, porque lo que midieron era ese lineal, y siguen dando sus cifras: el 0,868 y el 0,448 de #93, y el acuerdo forzado del 100 % de #109.
+- **El lineal de antes, congelado** en [`backend/evaluation/lineal_pistas.py`](../backend/evaluation/linear_cues.py), con una copia de sus pesos. `eval_featurizado`, `eval_acoplamiento` y `eval_umbral_lineal` lo importan, porque lo que midieron era ese lineal, y siguen dando sus cifras: el 0,868 y el 0,448 de #93, y el acuerdo forzado del 100 % de #109.
 - **El contrato no cambia**: `top_cues` sigue siendo una lista de pares (rasgo, contribución), con la contribución ahora como peso × tf-idf. Cambian los nombres de los rasgos: palabras, y patrones entre `< >`.
 
 #### La ficha y la tarjeta
@@ -8324,7 +8324,7 @@ La lección vale para el próximo docstring: **un umbral absoluto sobre una sola
 
 #### El veredicto global
 
-[`eval_veredicto.py`](../backend/evaluation/eval_veredicto.py) (#124) pasa los 19.484 pares de `validation170630` por `analyze()`. Con el lineal nuevo cambia la huella de su caché y se recalcula entero. Las cifras de antes son las de #124, que la caché anterior reproduce exactas.
+[`eval_veredicto.py`](../backend/evaluation/eval_verdict.py) (#124) pasa los 19.484 pares de `validation170630` por `analyze()`. Con el lineal nuevo cambia la huella de su caché y se recalcula entero. Las cifras de antes son las de #124, que la caché anterior reproduce exactas.
 
 | Condiciones | |
 |---|---|
@@ -8488,7 +8488,7 @@ El veredicto fue `factual` en el 79,7 % de los teasers, `ambiguous` en el 19,7 %
 
 #### El detector: palabras funcionales, con la regla publicada antes de medir
 
-[`core/idioma.py`](../backend/core/idioma.py) cuenta las palabras funcionales de cada idioma —artículos, preposiciones, pronombres—, que aparecen hasta en un titular corto y no dependen del tema, y al español le suma lo que el inglés no tiene: la eñe, las tildes y los signos de apertura. Para «otro idioma» tiene listas cortas de francés, portugués, italiano y alemán. Gana el idioma con más pruebas, y **sin ninguna, inglés**: el sistema nació para inglés, y un titular sin palabras funcionales («Obama Wins Election») casi siempre lo es. Vive en `core/` porque lo usan `analysis/` (el orquestador y el contrato) e `integrations/` (las herramientas), y decidir un idioma no sabe nada del clickbait.
+[`core/idioma.py`](../backend/core/language.py) cuenta las palabras funcionales de cada idioma —artículos, preposiciones, pronombres—, que aparecen hasta en un titular corto y no dependen del tema, y al español le suma lo que el inglés no tiene: la eñe, las tildes y los signos de apertura. Para «otro idioma» tiene listas cortas de francés, portugués, italiano y alemán. Gana el idioma con más pruebas, y **sin ninguna, inglés**: el sistema nació para inglés, y un titular sin palabras funcionales («Obama Wins Election») casi siempre lo es. Vive en `core/` porque lo usan `analysis/` (el orquestador y el contrato) e `integrations/` (las herramientas), y decidir un idioma no sabe nada del clickbait.
 
 Se decidió con la disciplina de #92 y #124. **La regla se publicó antes de medir** ([comentario en la issue](https://github.com/codeurjc-students/2026-ClickBaitAnalysis/issues/229#issuecomment-6039059405)): en inglés, como mucho un 1 % de los titulares de Chakraborty `dev` (6.400) y de `webis_dev` (3.896) detectado como otro idioma; en español, al menos un 95 % de TA1C `validation` (700) detectado como español. Una librería sólo entraba si la heurística no la cumplía. **Las listas se afinaron mirando sólo los conjuntos de entrenamiento** (Chakraborty `train`, `train170331` y TA1C `train`), y la regla se aplicó una vez:
 
@@ -8518,7 +8518,7 @@ Con V4, **la regla se cumple a la primera**:
 | `webis_dev` (3.896) | inglés | 0,13 % fuera del inglés (5) | ≤ 1 % → cumple |
 | TA1C `validation` (700) | español | 99,86 % en español | ≥ 95 % → cumple |
 
-Los fallos son nombres propios en titulares sin palabras inglesas («Tour de France», «Los Angeles», «al-Zawahiri», «Ángel Cabrera»), dos tuits de Webis que salen «otro idioma» («bring et», «Ellen von Unwerth») y un teaser español con empate («Muere Gerry Mardsen, líder de Gerry and the Pacemakers»), que se va al inglés por defecto. De los doce titulares en otros idiomas, diez salen «otro idioma». Los dos que no, y los demás límites que declara el docstring, los fija [`tests/core/test_idioma.py`](../tests/core/test_idioma.py): si un cambio arregla alguno, el test falla para que el docstring se corrija con él. Escribiendo esos tests apareció un límite que el docstring no recogía: «otro idioma» sólo gana si supera a los dos, así que un empate con el español sale español («Non crederai mai a cosa ha fatto questo cane»: «ha» también es español). Y el de «Governo anuncia…», que el docstring achacaba a una tilde, sale español por «para».
+Los fallos son nombres propios en titulares sin palabras inglesas («Tour de France», «Los Angeles», «al-Zawahiri», «Ángel Cabrera»), dos tuits de Webis que salen «otro idioma» («bring et», «Ellen von Unwerth») y un teaser español con empate («Muere Gerry Mardsen, líder de Gerry and the Pacemakers»), que se va al inglés por defecto. De los doce titulares en otros idiomas, diez salen «otro idioma». Los dos que no, y los demás límites que declara el docstring, los fija [`tests/core/test_idioma.py`](../tests/core/test_language.py): si un cambio arregla alguno, el test falla para que el docstring se corrija con él. Escribiendo esos tests apareció un límite que el docstring no recogía: «otro idioma» sólo gana si supera a los dos, así que un empate con el español sale español («Non crederai mai a cosa ha fatto questo cane»: «ha» también es español). Y el de «Governo anuncia…», que el docstring achacaba a una tilde, sale español por «para».
 
 #### La puerta del titular
 
@@ -8806,7 +8806,7 @@ El patrón de mayúsculas del léxico, que el lineal usa como rasgo, era `\b[A-Z
 
 #### La elección, con la regla publicada antes
 
-La regla se publicó en la issue antes de la primera medida ([comentario](https://github.com/codeurjc-students/2026-ClickBaitAnalysis/issues/231#issuecomment-6065407636)). Los dos candidatos usan F3 —`linear.rasgos` con TF-IDF y `min_df=2`— y la misma regresión logística de #78: desde #78, el algoritmo no es la palanca. Gana el bilingüe, salvo en dos casos: que el de por idioma le gane en TA1C `validation` por más del ruido (el intervalo del 95 % de la diferencia, por bootstrap emparejado, no incluye el 0), o que el bilingüe baje más de 0,01 el F1 de alguno de los dos `dev` ingleses respecto al lineal de producción. Lo mide [`eval_lineal_es.py`](../backend/evaluation/eval_lineal_es.py):
+La regla se publicó en la issue antes de la primera medida ([comentario](https://github.com/codeurjc-students/2026-ClickBaitAnalysis/issues/231#issuecomment-6065407636)). Los dos candidatos usan F3 —`linear.rasgos` con TF-IDF y `min_df=2`— y la misma regresión logística de #78: desde #78, el algoritmo no es la palanca. Gana el bilingüe, salvo en dos casos: que el de por idioma le gane en TA1C `validation` por más del ruido (el intervalo del 95 % de la diferencia, por bootstrap emparejado, no incluye el 0), o que el bilingüe baje más de 0,01 el F1 de alguno de los dos `dev` ingleses respecto al lineal de producción. Lo mide [`eval_lineal_es.py`](../backend/evaluation/eval_linear_es.py):
 
 | Con umbral 0,5 | Rasgos | F1 Chakraborty `dev` | F1 `webis_dev` | F1 TA1C `validation` (P / R) |
 |---|---|---|---|---|
@@ -10089,7 +10089,7 @@ NLP_BACKEND=local CUDA_VISIBLE_DEVICES= .venv/bin/python -m backend.evaluation.e
 | Máquina | El PC de sobremesa del autor: WSL2 con Ubuntu 24.04.4, Python 3.12.3 y scikit-learn 1.9.0; en CPU |
 | Datos | Los 19.484 pares titular–cuerpo de `validation170630`, en dos mitades de 9.742 con la semilla de #92 (24). Las similitudes, de `var/similitudes_validation170630.json` (local y sin versionar, del 1 sep 2026), calculadas con `sentence-transformers/all-MiniLM-L6-v2` y el cuerpo entero, como en #92 |
 | Código | `d3c32fd`; el guion no ha cambiado desde que entró, en `85f0217` (PR #123) |
-| Guion | [`backend/evaluation/eval_incoherencia.py`](../backend/evaluation/eval_incoherencia.py) |
+| Guion | [`backend/evaluation/eval_incoherencia.py`](../backend/evaluation/eval_incoherence.py) |
 
 Las partes 1, 2 y 4 del guion sólo dependen de esas similitudes, y dan lo mismo que en #92: ROC-AUC 0,720 y, en la mitad de prueba, precisión 0,649 con 0,3. Las partes 5 y 6 usan el lineal de hoy, que cambió en #78 y #231, y ya no dan las cifras de entonces.
 
@@ -10137,13 +10137,13 @@ Preparando las preguntas de tribunal de 4.3 de la memoria (#255), el material se
 |---|---|---|---|
 | 1 | La tarjeta enseña en crudo lo que no encaja ([`estructura.md`](estructura.md) y §8 de [`arquitectura.md`](arquitectura.md)) | Sólo en el `@default`: en las tres señales conocidas, la tarjeta se quedaba en la cabecera | Un `@else` en cada una, con su prueba |
 | 2 | `api` y `mcp` no publican puertos, y «lo vigila `tests/test_compose.py`» (§10) | La prueba sólo miraba `api` | Dos pruebas para `mcp`, en `compose.yaml` y en la variante local |
-| 3 | Con el MCP caído, «sólo se degrada la pantalla de Sistema» (§10 y `compose.yaml`) | Desde H5 también cae el asistente, que llama por él a las herramientas (`SIN_HERRAMIENTAS`, en [`agente.py`](../backend/agent/agente.py)) | Corregidos los dos textos |
+| 3 | Con el MCP caído, «sólo se degrada la pantalla de Sistema» (§10 y `compose.yaml`) | Desde H5 también cae el asistente, que llama por él a las herramientas (`SIN_HERRAMIENTAS`, en [`agente.py`](../backend/agent/agent.py)) | Corregidos los dos textos |
 | 4 | `Origin` declara `form`, `chat` y `api`, y `chat` «llega con el agente» | Sólo se escribe `api`, también desde el formulario | Corregidos los comentarios; el enum se queda |
-| 5 | `comoAnalisis` está en `senales/datos.ts` (material de 4.3) | Está en [`senales/formas.ts`](../frontend/src/app/senales/formas.ts) desde #190 | Corregido fuera de esta PR, en el comentario de #255 |
+| 5 | `comoAnalisis` está en `senales/datos.ts` (material de 4.3) | Está en [`senales/formas.ts`](../frontend/src/app/signals/shapes.ts) desde #190 | Corregido fuera de esta PR, en el comentario de #255 |
 
 #### La tarjeta
 
-Cada señal conocida tiene su `@case` en [`senal-card.html`](../frontend/src/app/senales/senal-card.html), y dentro un `@if` con su guardián. Ese `@if` no tenía `@else`: si el guardián rechazaba el `data`, por ejemplo en una entrada guardada por otra versión, no se pintaba nada. El JSON crudo sólo existía en el `@default`, y la prueba que lo fijaba usaba una señal desconocida, así que nada veía el hueco.
+Cada señal conocida tiene su `@case` en [`senal-card.html`](../frontend/src/app/signals/signal-card.html), y dentro un `@if` con su guardián. Ese `@if` no tenía `@else`: si el guardián rechazaba el `data`, por ejemplo en una entrada guardada por otra versión, no se pintaba nada. El JSON crudo sólo existía en el `@default`, y la prueba que lo fijaba usaba una señal desconocida, así que nada veía el hueco.
 
 El spec se escribió primero, con las tres señales y un `data` que no encaja: falló en las tres (3 de 22), y pasó con el cambio (22 de 22). `senal-card.ts` no cambia, porque `crudo()` ya existía.
 
@@ -10344,7 +10344,7 @@ Desde #165 el sitio servía un certificado autofirmado, porque el registro CAA d
 Se instaló **en las mismas rutas que el autofirmado**, `/etc/clickbait/tls/certificado.pem` (644) y `clave.pem` (600), de root, y se recargó Caddy con `caddy reload --force`. Así que no cambió ni la línea `tls` del `Caddyfile`, que #165 señalaba como el único cambio necesario, ni `compose.yaml`. Lo que cambia es lo que daba el autofirmado por hecho:
 
 - Los comentarios del `Caddyfile` y de `compose.yaml`, y §10 de [`docs/arquitectura.md`](arquitectura.md): el diagrama «Hoy» lleva el certificado nuevo en verde, y los anteriores se quedan como se dibujaron.
-- [`despliegue/README.md`](../despliegue/README.md): la comprobación tras desplegar va sin `-k`, y una sección nueva dice dónde vive el certificado, cómo se pide, cómo se instala y cómo se comprueba.
+- [`despliegue/README.md`](../deployment/README.md): la comprobación tras desplegar va sin `-k`, y una sección nueva dice dónde vive el certificado, cómo se pide, cómo se instala y cómo se comprueba.
 - [`docs/ejecucion.md`](ejecucion.md), en lo que dice de la máquina de la universidad.
 - Los guiones que van contra la máquina 1 —`spikes/produccion_en_vivo.py`, `spikes/chat_maquina1.py` y `spikes/chat_maquina1.sh`— **verifican ahora el certificado**. Con el autofirmado no podían; ahora, uno caducado o que no sea el del sitio los hace fallar, como le pasaría a cualquiera que entrara. Contra `https://localhost` siguen sin verificarlo, porque ahí lo firma la autoridad interna de Caddy (`compose.local.yaml`).
 - Un guion nuevo, [`spikes/certificado_en_vivo.sh`](../spikes/certificado_en_vivo.sh), con la comprobación de abajo, para repetirla tras cada renovación. Sólo lee: no cambia nada en la máquina 1.
@@ -12360,6 +12360,96 @@ De abajo arriba, con el mismo patrón que `al_paso`: cada capa avisa, y no sabe 
 | Código | rama `feat/asistente-en-vivo`, sobre `dev` en `b6e451c` |
 | Pruebas | `pytest -m "not integration"`, con Python 3.13 en Windows (el CI usa 3.12); `ng test` y `ng lint` |
 | Pendiente | La A40 y la máquina 1, arriba |
+
+
+### El código, en inglés (#316, 11 dic 2026)
+
+Lo pidió el tutor al revisar la memoria (24 nov 2026, sobre la figura de la arquitectura del cliente): el código y las carpetas tienen que estar en inglés, y ponía de ejemplo la carpeta `senales`, que ni siquiera puede llevar la ñ. Desde #134 las claves que viajan por JSON ya lo estaban. Casi todo lo demás, no. Se hace antes de reescribir el capítulo 4 de la memoria, que cita nombres del código y lleva figuras con las carpetas.
+
+**Las entradas de arriba no se tocan**: citan los nombres de entonces. La tabla de abajo dice cómo se llama ahora cada fichero. En el diario sólo ha cambiado el destino de 20 enlaces, para que sigan abriendo el fichero; el texto de cada enlace es el de antes.
+
+#### Lo que se decidió con el autor (10 dic)
+
+- **Pasa a inglés**: los identificadores (clases, funciones, parámetros, variables, módulos), los nombres de fichero y de carpeta, los nombres de esquema del contrato, las rutas de la SPA, los nombres de todas las pruebas y los nombres del despliegue.
+- **Se queda en español**: los textos de la interfaz; los comentarios y los docstrings, aunque lo que citan del código sí sigue al renombrado; las clases CSS, las variables CSS y los atributos `data-`; y los eventos y las claves de log.
+- **`spikes/` no se renombra**: las entradas de arriba citan sus guiones por la ruta. Sólo cambian sus referencias al backend y al frontend, para que sigan funcionando.
+
+#### Lo que no cambia, y por qué
+
+- **El JSON que viaja**: campos, valores de enum y rutas de la API. Tampoco los valores que se eligen por configuración y salen en el JSON: `grabado`, los prompts (`06-dato`…) y la grabación `demostracion`.
+- **Lo que recibe el modelo**: el nombre, la descripción y los parámetros de cada herramienta. La descripción es el docstring, así que esos docstrings no se han tocado. Por eso no hace falta repetir las 26 consultas en la A40 ni regrabar el plan B.
+- **Las órdenes de los guiones de `backend/evaluation/`** (`--umbral`, `--test`, `tiempo`, `medios-fuera`…) y las claves de los resultados que guardan: son texto que se teclea o datos, no nombres del código. Los módulos sí cambian de nombre, así que las órdenes de las entradas de arriba se lanzan ahora con el módulo nuevo.
+- **Los nombres de fichero de `docs/`**, que son documentos en español; `70-tunel.conf` y `gpu-sesion`, que se llaman así en las máquinas; y el volumen `historial` de `compose.yaml`, porque renombrarlo dejaría vacío el historial de producción.
+- **Los prototipos** (`docs/prototipo-ui.drawio` y sus SVG), que citan `/analizar`: son el diseño de entonces.
+
+#### Cómo se llama ahora cada cosa
+
+| Antes | Ahora |
+|---|---|
+| `backend/agent/agente.py`, `traza.py` | `agent.py`, `trace.py` |
+| `backend/core/errores.py`, `idioma.py`, `texto.py` | `errors.py`, `language.py`, `text.py` |
+| `backend/integrations/llm/grabado.py`, `grabaciones/` | `recorded.py`, `recordings/` |
+| `backend/integrations/nlp/dependencias.py` | `dependencies.py` |
+| `eval_acoplamiento`, `eval_ambiguedad`, `eval_candidatos` | `eval_coupling`, `eval_ambiguity`, `eval_candidates` |
+| `eval_dedicada_es`, `eval_featurizado`, `eval_idioma` | `eval_dedicated_es`, `eval_featurization`, `eval_language` |
+| `eval_incoherencia`, `eval_incoherencia_es`, `eval_lineal_es` | `eval_incoherence`, `eval_incoherence_es`, `eval_linear_es` |
+| `eval_reentreno`, `eval_transferencia`, `eval_umbral_lineal` | `eval_retraining`, `eval_transfer`, `eval_linear_threshold` |
+| `eval_veredicto`, `lineal_pistas` | `eval_verdict`, `linear_cues` |
+| `tests/…/test_agente`, `test_errores`, `test_idioma`, `test_texto` | `test_agent`, `test_errors`, `test_language`, `test_text` |
+| `test_grabado`, `test_invocacion`, `test_lineal` | `test_recorded`, `test_invocation`, `test_linear` |
+| `test_arquitectura`, `test_documentacion` | `test_architecture`, `test_documentation` |
+| `test_ejemplos_formulario`, `test_grabacion_demostracion` | `test_form_examples`, `test_demo_recording` |
+| `docker/hornear_modelos.py` | `docker/bake_models.py` |
+| `compose.grabado.yaml`, `LLM_GRABACION` | `compose.recorded.yaml`, `LLM_RECORDING` |
+| `despliegue/`, `maquina1/`, `maquina2/` | `deployment/`, `machine1/`, `machine2/` |
+| `frontend/src/app/analisis/`, `asistente/`, `historial/` | `analysis/`, `assistant/`, `history/` |
+| `frontend/src/app/salud/`, `senales/`, `sistema/` | `health/`, `signals/`, `system/` |
+| `analisis-page`, `asistente-page`, `historial-page`, `sistema-page` | `analysis-page`, `assistant-page`, `history-page`, `system-page` |
+| `indicador-salud`, `resultado-analisis`, `senal-card` | `health-indicator`, `analysis-result`, `signal-card` |
+| `titular-resaltado`, `esquema-form` | `highlighted-headline`, `schema-form` |
+| `campos.ts`, `conversacion.ts`, `datos.ts`, `errores.ts` | `fields.ts`, `conversation.ts`, `data.ts`, `errors.ts` |
+| `formas.ts`, `segmentos.ts`, `vocabulario.ts` | `shapes.ts`, `segments.ts`, `vocabulary.ts` |
+| `/analizar`, `/analisis/:id`, `/asistente`, `/historial`, `/sistema` | `/analyze`, `/analysis/:id`, `/assistant`, `/history`, `/system` |
+
+Los conceptos siguen el vocabulario que ya viajaba en el JSON: señal, `signal`; veredicto, `verdict`; titular, `headline`; pista, `cue`; ficha, `card`; umbral, `threshold`; idioma, `language`; traza, `trace`; paso, `step`; vuelta, `round`; turno, `turn`; sonda, `probe`; salud, `health`; grabación, `recording`. El glosario entero, con las clases y las funciones, está en la descripción de la *pull request*.
+
+#### Cómo se hizo
+
+No a mano. Un mapa de nombres escrito a mano —1.906 identificadores de Python, 522 de ellos nombres de prueba, y 470 del frontend— y guiones que lo aplican:
+
+- **En Python**, por *tokens*: cada identificador del mapa cambia en todos los sitios a la vez, 13.904 apariciones en 135 ficheros. Antes de aplicar, un comprobador exige que en ninguna función, clase o módulo dos nombres distintos acaben llamándose igual, ni tapen un incorporado. Por eso `vuelta` es `round_number` y no `round`, y `corte` es `cutoff` y no `timeout`, que además dispara la regla `ASYNC109` de ruff.
+- **En TypeScript**, con el servicio de lenguaje del propio compilador, que cambia cada símbolo con sus referencias: 1.102 declaraciones. Las plantillas van aparte, sólo en sus expresiones.
+- **Lo que une un nombre con una cadena se revisó caso a caso**: los marcadores de `.format()`, los nombres de `parametrize` y de `monkeypatch.setattr`, el código de un subproceso escrito en una cadena, `formControlName`, `setInput` y `viewChild`.
+- **Un barrido final, palabra a palabra**, de todos los identificadores de Python, de TypeScript y de las expresiones de las plantillas. Así aparecieron las variables que declaran las plantillas (`@for`, `@let`, `as`), que el servicio de lenguaje no ve. En español quedan las claves de log, dos valores del indicador de salud a los que apunta el CSS (`cargando`, `incomunicado`) y claves de datos de prueba.
+
+Dos cosas que no eran nombres y hubo que mover con ellos:
+
+- **`cortada`, la clave de la respuesta del modelo, pasa a `truncated`**. No viaja por la API, pero está en la grabación del plan B. En `demostracion.json` cambian esas seis claves y nada más. Volver a elegir la toma 2 con `spikes/grabar_demostracion.py --elegir` da la misma grabación: el guion lee ahora las tomas antiguas con cualquiera de las dos claves.
+- **La conversación del asistente se guarda con otra clave**, `assistant.conversation.v2`, porque cambian los nombres de lo guardado en `sessionStorage`. Una conversación abierta durante el despliegue se pierde al recargar.
+
+#### Lo comprobado
+
+- **Lo que recibe el modelo, byte a byte.** `tools/list` en proceso, y las peticiones reales a un Ollama falso levantando la pila entera (el servidor MCP, la API y el agente): el prompt, las 14 herramientas y los mensajes son idénticos antes y después.
+- **Las respuestas de la API, byte a byte**, sobre la misma pila: `/analyze`, `/tools`, `/agent`, `/history`, las ejecuciones sueltas, los 404 y los 422, y dos conversaciones, también con la grabación. De 58 ficheros capturados, 56 son idénticos. Los otros dos son los que tenían que cambiar:
+  - el contrato OpenAPI, en los nombres de esquema y en tres descripciones que citan código. Son 14 nombres en `frontend/openapi.json`, y 9 de ellos en lo que sirve la API: los otros cinco son los tipos de salida de las señales, que sólo exporta `export_openapi.py`;
+  - el `outputSchema` que publica MCP, en los títulos y los `$defs`. El modelo no lo recibe.
+- **Las mismas pruebas, con el mismo resultado**: 743 de Python, con las dos que ya fallaban en Windows y no en el CI, y 226 del frontend.
+- **Los tipos**: pyright sobre todo el Python del repositorio —también `tests/`, `backend/evaluation/` y `spikes/`, que el CI no mira— da los mismos 864 errores antes y después, por zona y por regla; en lo que mira el CI, ninguno. En el frontend compila Angular, que comprueba también las plantillas.
+- **El CSS**: los nueve SCSS cambian de nombre y, en dos, un comentario que cita un fichero; ni un selector ni una regla. En las once plantillas cambian las expresiones, las etiquetas de los componentes (`app-signal-card`) y los enlaces a las rutas; ni una clase, ni un `data-`, ni un texto.
+
+#### Lo que queda
+
+- **Al desplegar la `v1.1.0`**: la orden del plan B usa `compose.recorded.yaml`. Si el `.env` de la máquina 1 define `LLM_GRABACION`, hay que renombrarla, porque la configuración ignora las variables que no conoce.
+- **`.gitleaksignore`** guarda la huella de un aviso en `tests/core/test_errores.py`. Al volver a pasar gitleaks saldrá otra vez, en `test_errors.py`, y habrá que añadirla.
+- **Las rutas antiguas de la SPA no se redirigen**: `/analizar` cae en la ruta comodín, que lleva a `/analyze`, pero un enlace guardado a `/analisis/28` ya no abre ese análisis.
+- **Sin comprobar**: los guiones de `backend/evaluation/` y los de `spikes/` no se han ejecutado, porque este equipo no tiene `torch` ni `scikit-learn`; sólo `grabar_demostracion.py --elegir`. Están renombrados con las mismas herramientas, y pyright da en ellos los mismos errores que antes; nada más.
+
+| Condiciones | |
+|---|---|
+| Fecha | 11 dic 2026 |
+| Código | rama `chore/316-codigo-en-ingles`, sobre `dev` en `b68245a` |
+| Pruebas | `pytest -m "not integration"`, `ruff` y `pyright`, con Python 3.13 en Windows (el CI usa 3.12); `ng build`, `ng test` y `ng lint` |
+| Pila real | el servidor MCP y la API en local, sin `torch`: responden el léxico y el lineal, y las otras tres señales dicen que falta |
 
 
 "Aplico Rudin donde puedo —incoherencia(A MEDIAS, YA QUE EL MODELO NO) y léxico son intrínsecamente interpretables— y reservo lo post-hoc (LIME/SHAP), con sus límites de fidelidad, solo para la parte que depende de un transformer preentrenado que no puedo abrir de otro modo." !!!IMPORTANTE (NO MODIFICAR, RECORDAR POSTURA DEFINIDA)

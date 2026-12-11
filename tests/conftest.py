@@ -10,11 +10,11 @@ from backend.config.settings import settings
 from backend.core import health
 from backend.integrations.discovery import discover_and_register
 from backend.integrations.llm import factory as llm_factory
-from backend.integrations.llm import grabado
+from backend.integrations.llm import recorded
 
 
 @pytest.fixture(autouse=True)
-def _historial_aislado(tmp_path, monkeypatch):
+def _isolated_history(tmp_path, monkeypatch):
     """Manda el historial a un fichero temporal, en TODOS los tests.
 
     Desde que `/analyze` registra cada análisis, los tests de la capa HTTP
@@ -24,13 +24,13 @@ def _historial_aislado(tmp_path, monkeypatch):
     Va aquí y con `autouse` —y no en el fichero que prueba el historial— porque
     quien contamina no es quien lo prueba: lo hace cualquier test que llame a un
     endpoint que registre, y eso incluye a los que aún no existen. Como
-    `_ruta_db()` lee `settings` en cada llamada, basta con mover el ajuste.
+    `_db_path()` lee `settings` en cada llamada, basta con mover el ajuste.
     """
     monkeypatch.setattr(settings, "history_db", str(tmp_path / "history.db"))
 
 
 @pytest.fixture(autouse=True)
-def _sin_limite_de_velocidad(monkeypatch):
+def _without_rate_limit(monkeypatch):
     """Apaga el limitador de #169 en TODA la suite, salvo donde se prueba.
 
     El presupuesto por defecto son 60 peticiones por minuto y por cliente, y
@@ -45,13 +45,13 @@ def _sin_limite_de_velocidad(monkeypatch):
     siguiente.
     """
     monkeypatch.setattr(settings, "rate_limit_enabled", False)
-    ratelimit.reiniciar_limitador()
+    ratelimit.reset_limiter()
     yield
-    ratelimit.reiniciar_limitador()
+    ratelimit.reset_limiter()
 
 
 @pytest.fixture(autouse=True)
-def _sondeo_de_salud_sin_cache(monkeypatch):
+def _health_probe_without_cache(monkeypatch):
     """Quita la caché de `check_health` en toda la suite, salvo donde se prueba.
 
     Por lo mismo: es estado de módulo. Un test que sondea deja el resultado
@@ -59,26 +59,26 @@ def _sondeo_de_salud_sin_cache(monkeypatch):
     pasaría o fallaría sin llegar a ejercitar nada.
     """
     monkeypatch.setattr(settings, "health_cache_s", 0.0)
-    health.olvidar_sondeo()
+    health.forget_probe()
     yield
-    health.olvidar_sondeo()
+    health.forget_probe()
 
 
 @pytest.fixture(autouse=True)
-def _sin_conversaciones_de_otro_test():
+def _without_conversations_from_other_tests():
     """Vacía las conversaciones del asistente (#189) antes y después de cada test.
 
     También son estado de módulo, y con más motivo: el almacén lleva un
     semáforo, que se ata al bucle de eventos del primer test que lo usa y
     fallaría en el siguiente, que corre en otro.
     """
-    chat.reiniciar_trabajos()
+    chat.reset_jobs()
     yield
-    chat.reiniciar_trabajos()
+    chat.reset_jobs()
 
 
 @pytest.fixture
-def servidor_mcp() -> FastMCP:
+def mcp_server() -> FastMCP:
     """Un servidor MCP recién construido, con las mismas tools que `main.py`.
 
     NO se reutiliza `backend.main.mcp`, que es un singleton de módulo, porque
@@ -101,15 +101,15 @@ def servidor_mcp() -> FastMCP:
 
 
 @pytest.fixture
-def grabacion_de_prueba(tmp_path, monkeypatch):
+def sample_recording(tmp_path, monkeypatch):
     """El asistente configurado con respuestas grabadas (#265), y la grabación
-    en una carpeta temporal: las pruebas no escriben en `grabaciones/`.
+    en una carpeta temporal: las pruebas no escriben en `recordings/`.
 
     La factoría guarda un reproductor por nombre de grabación, que lee su
     fichero una sola vez: sin vaciar esa caché, una prueba recibiría el de la
     anterior, con su carpeta ya borrada.
     """
-    grabacion = {
+    recording = {
         "model": "qwen3.5:27b",
         "model_digest": "7653528ba5cb",
         "recorded_at": "2026-11-13",
@@ -132,24 +132,24 @@ def grabacion_de_prueba(tmp_path, monkeypatch):
                                 "load_s": 0.1,
                                 "total_s": 2.0,
                             },
-                            "cortada": False,
+                            "truncated": False,
                         },
                     }
                 ],
             }
         ],
     }
-    carpeta = tmp_path / "grabaciones"
-    carpeta.mkdir()
-    (carpeta / "prueba.json").write_text(
-        json.dumps(grabacion, ensure_ascii=False), encoding="utf-8"
+    folder = tmp_path / "grabaciones"
+    folder.mkdir()
+    (folder / "prueba.json").write_text(
+        json.dumps(recording, ensure_ascii=False), encoding="utf-8"
     )
-    monkeypatch.setattr(grabado, "CARPETA", carpeta)
+    monkeypatch.setattr(recorded, "FOLDER", folder)
     monkeypatch.setattr(settings, "llm_backend", "grabado")
-    monkeypatch.setattr(settings, "llm_grabacion", "prueba")
-    llm_factory._grabado_para.cache_clear()
-    yield grabacion
-    llm_factory._grabado_para.cache_clear()
+    monkeypatch.setattr(settings, "llm_recording", "prueba")
+    llm_factory._player_for.cache_clear()
+    yield recording
+    llm_factory._player_for.cache_clear()
 
 
 # Encontrado fallo de aislamiento entre tests al usar capsys.

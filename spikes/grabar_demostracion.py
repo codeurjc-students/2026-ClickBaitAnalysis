@@ -103,26 +103,26 @@ sys.path.insert(0, str(RAIZ))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 from backend.agent import prompts  # noqa: E402
-from backend.agent.agente import Configuracion, responder  # noqa: E402
-from backend.agent.traza import Resultado, Turno  # noqa: E402
+from backend.agent.agent import AgentConfig, respond  # noqa: E402
+from backend.agent.trace import AgentResult, Turn  # noqa: E402
 from backend.config.settings import Settings  # noqa: E402
-from backend.core.idioma import ESPANOL, INGLES  # noqa: E402
+from backend.core.language import SPANISH, ENGLISH  # noqa: E402
 from backend.core.mcp import session as mcp_session  # noqa: E402
 from backend.core.models import ToolResult  # noqa: E402
 from backend.integrations.llm.base import (  # noqa: E402
-    AlTrozo,
-    Disponibilidad,
-    Herramienta,
+    OnChunk,
+    Availability,
+    ToolSpec,
     LLMBackend,
-    Mensaje,
+    Message,
 )
-from backend.integrations.llm.grabado import (  # noqa: E402
-    CARPETA,
-    Grabacion,
-    ReproductorGrabado,
+from backend.integrations.llm.recorded import (  # noqa: E402
+    FOLDER,
+    Recording,
+    RecordingPlayer,
 )
 from backend.integrations.llm.ollama import OllamaClient  # noqa: E402
-from backend.integrations.nlp.model_cards import fichas_en  # noqa: E402
+from backend.integrations.nlp.model_cards import cards_in  # noqa: E402
 from backend.main import mcp as SERVIDOR  # noqa: E402
 
 structlog.configure(
@@ -187,8 +187,8 @@ def con_repuesto(preguntas: list[str], repuesto: str) -> list[str]:
 
 
 def historial_que_cabe(
-    intercambios: list[tuple[str, Resultado]], tope: int
-) -> list[Turno]:
+    intercambios: list[tuple[str, AgentResult]], tope: int
+) -> list[Turn]:
     """El historial que manda la pantalla con la pregunta siguiente.
 
     Es `historialQueCabe` del frontend: cada turno anterior con respuesta, con
@@ -196,7 +196,7 @@ def historial_que_cabe(
     de `tope` caracteres, se quitan las parejas más antiguas. `len` cuenta
     caracteres y `length`, unidades UTF-16: sólo difieren con emojis.
     """
-    parejas: list[list[Turno]] = []
+    parejas: list[list[Turn]] = []
     for pregunta, resultado in intercambios:
         respuesta = resultado["answer"].strip()
         if not respuesta:
@@ -206,12 +206,12 @@ def historial_que_cabe(
                 paso["name"] for paso in resultado["steps"] if paso["kind"] == "tool"
             )
         )
-        asistente: Turno = {"role": "assistant", "content": respuesta}
+        asistente: Turn = {"role": "assistant", "content": respuesta}
         if nombres:
             asistente["tools"] = nombres
         parejas.append([{"role": "user", "content": pregunta}, asistente])
 
-    def medir(pareja: list[Turno]) -> int:
+    def medir(pareja: list[Turn]) -> int:
         return sum(
             len(turno["content"])
             + sum(len(nombre) for nombre in turno.get("tools", []))
@@ -238,11 +238,11 @@ class Grabadora(LLMBackend):
 
     async def chat(
         self,
-        messages: list[Mensaje],
-        tools: list[Herramienta],
+        messages: list[Message],
+        tools: list[ToolSpec],
         *,
         think: bool = False,
-        al_trozo: AlTrozo | None = None,
+        on_chunk: OnChunk | None = None,
     ) -> ToolResult:
         posicion = max(
             indice
@@ -257,7 +257,7 @@ class Grabadora(LLMBackend):
         ya_apuntados = sum(len(vuelta["tool_results"]) for vuelta in self.vueltas)
 
         resultado = await self.backend.chat(
-            messages, tools, think=think, al_trozo=al_trozo
+            messages, tools, think=think, on_chunk=on_chunk
         )
         if resultado.success:
             self.vueltas.append(
@@ -265,8 +265,8 @@ class Grabadora(LLMBackend):
             )
         return resultado
 
-    async def disponibilidad(self) -> Disponibilidad:
-        return await self.backend.disponibilidad()
+    async def availability(self) -> Availability:
+        return await self.backend.availability()
 
 
 def comprobar_revisiones() -> list[dict]:
@@ -279,8 +279,8 @@ def comprobar_revisiones() -> list[dict]:
     from huggingface_hub import constants
 
     modelos: dict[str, str] = {}
-    for idioma in (INGLES, ESPANOL):
-        for ficha in fichas_en(idioma).values():
+    for idioma in (ENGLISH, SPANISH):
+        for ficha in cards_in(idioma).values():
             if ficha["model_id"] is None or ficha["model_id"] in modelos:
                 continue
             referencia = (
@@ -305,14 +305,14 @@ def comprobar_revisiones() -> list[dict]:
     ]
 
 
-def configuracion(backend: LLMBackend) -> Configuracion:
+def configuracion(backend: LLMBackend) -> AgentConfig:
     """Como la monta `api/chat.py`, con los valores por defecto de `Settings`.
     Los cortes de MCP son más largos: aquí las señales cargan en frío, en el
     mismo proceso."""
-    return Configuracion(
+    return AgentConfig(
         backend=backend,
         servers=[f"{_BASE}/mcp"],
-        prompt=prompts.cargar(DEFECTO["llm_prompt"]),
+        prompt=prompts.load(DEFECTO["llm_prompt"]),
         discovery_timeout=10.0,
         execute_timeout=120.0,
     )
@@ -332,15 +332,15 @@ def cliente_de_ollama() -> OllamaClient:
 
 
 async def conversacion(
-    preguntas: list[str], grabadora: Grabadora, config: Configuracion
+    preguntas: list[str], grabadora: Grabadora, config: AgentConfig
 ) -> list[dict]:
     """Una toma: las preguntas, una detrás de otra, con el historial de la pantalla."""
-    intercambios: list[tuple[str, Resultado]] = []
+    intercambios: list[tuple[str, AgentResult]] = []
     turnos = []
     for pregunta in preguntas:
         historial = historial_que_cabe(intercambios, DEFECTO["chat_max_history_chars"])
         grabadora.vueltas = []
-        resultado = await responder(pregunta, historial, config)
+        resultado = await respond(pregunta, historial, config)
         intercambios.append((pregunta, resultado))
         turnos.append(
             {
@@ -450,7 +450,7 @@ async def grabar(carpeta: Path) -> None:
             "modelo": MODELO,
             "digest": digest,
             "prompt": DEFECTO["llm_prompt"],
-            "texto_del_prompt": prompts.cargar(DEFECTO["llm_prompt"]),
+            "texto_del_prompt": prompts.load(DEFECTO["llm_prompt"]),
             "num_ctx": DEFECTO["llm_num_ctx"],
             "temperature": DEFECTO["llm_temperature"],
             "presence_penalty": DEFECTO["llm_presence_penalty"],
@@ -506,13 +506,23 @@ async def grabar(carpeta: Path) -> None:
     print(f"\nTodo, con las conversaciones enteras: {salida}")
 
 
+def _al_dia(vueltas: list[dict]) -> list[dict]:
+    """Las tomas grabadas antes de #316 llaman `cortada` a lo que el backend
+    llama hoy `truncated`."""
+    for vuelta in vueltas:
+        respuesta = vuelta["response"]
+        if "cortada" in respuesta:
+            respuesta["truncated"] = respuesta.pop("cortada")
+    return vueltas
+
+
 def elegir(ruta: Path, numero: int, nombre: str) -> None:
     """Pasa la toma elegida a `grabaciones/`, con sus condiciones."""
     registro = json.loads(ruta.read_text(encoding="utf-8"))
     tomas = {toma["toma"]: toma for toma in registro["tomas"]}
     if numero not in tomas:
         sys.exit(f"No hay toma {numero}: hay {sorted(tomas)}.")
-    destino = CARPETA / f"{nombre}.json"
+    destino = FOLDER / f"{nombre}.json"
     if destino.exists():
         sys.exit(f"{destino} ya existe: se pisaría una grabación.")
 
@@ -541,13 +551,13 @@ def elegir(ruta: Path, numero: int, nombre: str) -> None:
             "condiciones_1_y_2": toma["condiciones"],
         },
         "turns": [
-            {"query": turno["query"], "rounds": turno["rounds"]}
+            {"query": turno["query"], "rounds": _al_dia(turno["rounds"])}
             for turno in toma["turnos"]
         ],
     }
     # Que el reproductor la pueda leer, antes de escribirla.
-    TypeAdapter(Grabacion).validate_python(grabacion)
-    CARPETA.mkdir(exist_ok=True)
+    TypeAdapter(Recording).validate_python(grabacion)
+    FOLDER.mkdir(exist_ok=True)
     destino.write_text(
         json.dumps(grabacion, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
@@ -563,12 +573,12 @@ async def reproducir(nombre: str) -> None:
     alguna los resultados de las herramientas no cuadraron, habrá devuelto la
     frase de que han cambiado.
     """
-    ruta = CARPETA / f"{nombre}.json"
-    grabacion = TypeAdapter(Grabacion).validate_json(
+    ruta = FOLDER / f"{nombre}.json"
+    grabacion = TypeAdapter(Recording).validate_json(
         await asyncio.to_thread(ruta.read_bytes)
     )
     preguntas = [turno["query"] for turno in grabacion["turns"]]
-    grabadora = Grabadora(ReproductorGrabado(ruta))
+    grabadora = Grabadora(RecordingPlayer(ruta))
     config = configuracion(grabadora)
     print(
         f"== {ruta.relative_to(RAIZ)}: {grabacion['model']}, "
@@ -610,8 +620,8 @@ async def reproducir_en(base: str, nombre: str) -> None:
     resultados de las herramientas no cuadraron, el texto de la vuelta será la
     frase de que han cambiado, y no el grabado.
     """
-    ruta = CARPETA / f"{nombre}.json"
-    grabacion = TypeAdapter(Grabacion).validate_json(
+    ruta = FOLDER / f"{nombre}.json"
+    grabacion = TypeAdapter(Recording).validate_json(
         await asyncio.to_thread(ruta.read_bytes)
     )
     # El certificado de la pila local lo firma Caddy, y no hay por qué fiarse
