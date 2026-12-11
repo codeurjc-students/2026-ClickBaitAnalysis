@@ -72,13 +72,13 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-PLANTILLA = RAIZ / "frontend" / "src" / "app" / "analisis" / "analisis-page.html"
+PLANTILLA = RAIZ / "frontend" / "src" / "app" / "analysis" / "analysis-page.html"
 MEDIDA = RAIZ / "spikes" / "ejemplos_formulario" / "medida.json"
 
-# Un botón de ejemplo: `(click)="ejemplo('…')"` y, dentro, su etiqueta. El
+# Un botón de ejemplo: `(click)="useExample('…')"` y, dentro, su etiqueta. El
 # titular va entre comillas simples, con las suyas escapadas (`\'`).
 BOTON = re.compile(
-    r"""\(click\)="ejemplo\('(?P<titular>(?:[^'\\]|\\.)*)'\)"\s*>"""
+    r"""\(click\)="useExample\('(?P<titular>(?:[^'\\]|\\.)*)'\)"\s*>"""
     r"""\s*(?P<etiqueta>[^<]+?)\s*</button>"""
 )
 

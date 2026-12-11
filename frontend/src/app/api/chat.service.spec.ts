@@ -5,11 +5,11 @@ import {
 } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
-import { ChatService, FUENTE_DE_EVENTOS, SONDEO_MS } from './chat.service';
+import { ChatService, EVENT_SOURCE, POLL_MS } from './chat.service';
 import type { ChatJob } from './models';
 
 /** Una lectura de la conversación, en el estado que se diga. */
-function trabajo(status: ChatJob['status']): ChatJob {
+function job(status: ChatJob['status']): ChatJob {
   return {
     id: 'abc',
     status,
@@ -23,7 +23,7 @@ function trabajo(status: ChatJob['status']): ChatJob {
 }
 
 describe('ChatService', () => {
-  let servicio: ChatService;
+  let service: ChatService;
   let http: HttpTestingController;
 
   beforeEach(() => {
@@ -33,7 +33,7 @@ describe('ChatService', () => {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
-    servicio = TestBed.inject(ChatService);
+    service = TestBed.inject(ChatService);
     http = TestBed.inject(HttpTestingController);
   });
 
@@ -42,51 +42,51 @@ describe('ChatService', () => {
     vi.useRealTimers();
   });
 
-  it('pregunta la disponibilidad a /api/agent', () => {
-    servicio.agente().subscribe();
+  it('asks /api/agent for availability', () => {
+    service.agent().subscribe();
     expect(http.expectOne('/api/agent').request.method).toBe('GET');
   });
 
-  it('manda el mensaje y el historial a /api/chat por POST', () => {
-    const historial = [
+  it('sends the message and the history to /api/chat by POST', () => {
+    const history = [
       { role: 'user' as const, content: 'Hola' },
       { role: 'assistant' as const, content: '¿Qué titular?' },
     ];
-    servicio.preguntar('¿Es clickbait?', historial).subscribe();
+    service.ask('¿Es clickbait?', history).subscribe();
 
-    const peticion = http.expectOne('/api/chat');
-    expect(peticion.request.method).toBe('POST');
-    expect(peticion.request.body).toEqual({
+    const request = http.expectOne('/api/chat');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({
       message: '¿Es clickbait?',
-      history: historial,
+      history: history,
     });
   });
 
-  it('sondea cada 2 s hasta que la conversación termina, y entonces para', () => {
-    const vistos: string[] = [];
-    let terminado = false;
-    servicio.seguir('abc').subscribe({
-      next: (lectura) => vistos.push(lectura.status),
-      complete: () => (terminado = true),
+  it('polls every 2 s until the conversation ends, and then stops', () => {
+    const seen: string[] = [];
+    let finished = false;
+    service.follow('abc').subscribe({
+      next: (reading) => seen.push(reading.status),
+      complete: () => (finished = true),
     });
 
     vi.advanceTimersByTime(0);
-    http.expectOne('/api/chat/abc').flush(trabajo('queued'));
-    vi.advanceTimersByTime(SONDEO_MS);
-    http.expectOne('/api/chat/abc').flush(trabajo('running'));
-    vi.advanceTimersByTime(SONDEO_MS);
-    http.expectOne('/api/chat/abc').flush(trabajo('done'));
+    http.expectOne('/api/chat/abc').flush(job('queued'));
+    vi.advanceTimersByTime(POLL_MS);
+    http.expectOne('/api/chat/abc').flush(job('running'));
+    vi.advanceTimersByTime(POLL_MS);
+    http.expectOne('/api/chat/abc').flush(job('done'));
 
     // Terminada, no se vuelve a preguntar por ella.
-    vi.advanceTimersByTime(SONDEO_MS * 5);
+    vi.advanceTimersByTime(POLL_MS * 5);
     http.expectNone('/api/chat/abc');
-    expect(vistos).toEqual(['queued', 'running', 'done']);
-    expect(terminado).toBe(true);
+    expect(seen).toEqual(['queued', 'running', 'done']);
+    expect(finished).toBe(true);
   });
 
-  it('ante un 429 espera lo que diga Retry-After y sigue leyendo', () => {
-    const vistos: string[] = [];
-    servicio.seguir('abc').subscribe((lectura) => vistos.push(lectura.status));
+  it('on a 429 it waits what Retry-After says and keeps reading', () => {
+    const seen: string[] = [];
+    service.follow('abc').subscribe((reading) => seen.push(reading.status));
 
     vi.advanceTimersByTime(0);
     http.expectOne('/api/chat/abc').flush(
@@ -98,15 +98,15 @@ describe('ChatService', () => {
     vi.advanceTimersByTime(2999);
     http.expectNone('/api/chat/abc');
     vi.advanceTimersByTime(1);
-    http.expectOne('/api/chat/abc').flush(trabajo('done'));
+    http.expectOne('/api/chat/abc').flush(job('done'));
 
-    expect(vistos).toEqual(['done']);
+    expect(seen).toEqual(['done']);
   });
 
-  it('una conversación caducada corta el sondeo con su 404', () => {
-    let fallo: HttpErrorResponse | null = null;
-    servicio.seguir('abc').subscribe({
-      error: (error: HttpErrorResponse) => (fallo = error),
+  it('an expired conversation stops the polling with its 404', () => {
+    let failure: HttpErrorResponse | null = null;
+    service.follow('abc').subscribe({
+      error: (error: HttpErrorResponse) => (failure = error),
     });
 
     vi.advanceTimersByTime(0);
@@ -115,52 +115,52 @@ describe('ChatService', () => {
       { status: 404, statusText: 'Not Found' },
     );
 
-    vi.advanceTimersByTime(SONDEO_MS * 3);
+    vi.advanceTimersByTime(POLL_MS * 3);
     http.expectNone('/api/chat/abc');
-    expect(fallo).not.toBeNull();
-    expect((fallo as HttpErrorResponse | null)?.status).toBe(404);
+    expect(failure).not.toBeNull();
+    expect((failure as HttpErrorResponse | null)?.status).toBe(404);
   });
 });
 
 /** Un `EventSource` de mentira, que emite cuando la prueba dice. */
-class EventosFalsos {
-  static abiertos: EventosFalsos[] = [];
-  readonly oyentes = new Map<string, (evento: MessageEvent<string>) => void>();
+class FakeEvents {
+  static open: FakeEvents[] = [];
+  readonly listeners = new Map<string, (event: MessageEvent<string>) => void>();
   onerror: (() => void) | null = null;
-  cerrado = false;
+  closed = false;
 
   constructor(readonly url: string) {
-    EventosFalsos.abiertos.push(this);
+    FakeEvents.open.push(this);
   }
 
-  addEventListener(tipo: string, oyente: (evento: MessageEvent<string>) => void): void {
-    this.oyentes.set(tipo, oyente);
+  addEventListener(kind: string, listener: (event: MessageEvent<string>) => void): void {
+    this.listeners.set(kind, listener);
   }
 
   close(): void {
-    this.cerrado = true;
+    this.closed = true;
   }
 
-  emitir(tipo: string, dato: unknown): void {
-    this.oyentes.get(tipo)?.(new MessageEvent(tipo, { data: JSON.stringify(dato) }));
+  emit(kind: string, dato: unknown): void {
+    this.listeners.get(kind)?.(new MessageEvent(kind, { data: JSON.stringify(dato) }));
   }
 }
 
-describe('ChatService, con eventos', () => {
-  let servicio: ChatService;
+describe('ChatService, with events', () => {
+  let service: ChatService;
   let http: HttpTestingController;
 
   beforeEach(() => {
     vi.useFakeTimers();
-    EventosFalsos.abiertos = [];
+    FakeEvents.open = [];
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: FUENTE_DE_EVENTOS, useValue: EventosFalsos as unknown as typeof EventSource },
+        { provide: EVENT_SOURCE, useValue: FakeEvents as unknown as typeof EventSource },
       ],
     });
-    servicio = TestBed.inject(ChatService);
+    service = TestBed.inject(ChatService);
     http = TestBed.inject(HttpTestingController);
   });
 
@@ -169,22 +169,22 @@ describe('ChatService, con eventos', () => {
     vi.useRealTimers();
   });
 
-  it('emite cada job, y cada live fundido en el último; al terminar, cierra', () => {
-    const vistos: [string, string | null][] = [];
-    let terminado = false;
-    servicio.seguir('abc').subscribe({
-      next: (lectura) => vistos.push([lectura.status, lectura.live?.text ?? null]),
-      complete: () => (terminado = true),
+  it('emits each job, and each live merged into the last one; when done, it closes', () => {
+    const seen: [string, string | null][] = [];
+    let finished = false;
+    service.follow('abc').subscribe({
+      next: (reading) => seen.push([reading.status, reading.live?.text ?? null]),
+      complete: () => (finished = true),
     });
-    const [fuente] = EventosFalsos.abiertos;
-    expect(fuente.url).toBe('/api/chat/abc/events');
+    const [source] = FakeEvents.open;
+    expect(source.url).toBe('/api/chat/abc/events');
 
-    fuente.emitir('job', trabajo('running'));
-    fuente.emitir('live', { round: 1, text: '', thinking_tokens: 3 });
-    fuente.emitir('live', { round: 1, text: 'Es', thinking_tokens: 3 });
-    fuente.emitir('job', trabajo('done'));
+    source.emit('job', job('running'));
+    source.emit('live', { round: 1, text: '', thinking_tokens: 3 });
+    source.emit('live', { round: 1, text: 'Es', thinking_tokens: 3 });
+    source.emit('job', job('done'));
 
-    expect(vistos).toEqual([
+    expect(seen).toEqual([
       ['running', null],
       ['running', ''],
       ['running', 'Es'],
@@ -192,42 +192,42 @@ describe('ChatService, con eventos', () => {
     ]);
     // Cerrado por la pantalla, antes de que el servidor corte: si no, el
     // navegador volvería a conectar.
-    expect(fuente.cerrado).toBe(true);
-    expect(terminado).toBe(true);
+    expect(source.closed).toBe(true);
+    expect(finished).toBe(true);
     http.expectNone('/api/chat/abc');
   });
 
-  it('sin novedades, repite la última cada 2 s, para que la espera avance', () => {
-    const vistos: string[] = [];
-    const suscripcion = servicio.seguir('abc').subscribe((lectura) => vistos.push(lectura.status));
-    const [fuente] = EventosFalsos.abiertos;
+  it('with no news, it repeats the last one every 2 s, so the wait moves on', () => {
+    const seen: string[] = [];
+    const subscription = service.follow('abc').subscribe((reading) => seen.push(reading.status));
+    const [source] = FakeEvents.open;
 
-    fuente.emitir('job', trabajo('queued'));
-    vi.advanceTimersByTime(SONDEO_MS * 2);
-    expect(vistos).toEqual(['queued', 'queued', 'queued']);
+    source.emit('job', job('queued'));
+    vi.advanceTimersByTime(POLL_MS * 2);
+    expect(seen).toEqual(['queued', 'queued', 'queued']);
 
-    suscripcion.unsubscribe();
-    expect(fuente.cerrado).toBe(true);
-    vi.advanceTimersByTime(SONDEO_MS * 2);
-    expect(vistos).toHaveLength(3);
+    subscription.unsubscribe();
+    expect(source.closed).toBe(true);
+    vi.advanceTimersByTime(POLL_MS * 2);
+    expect(seen).toHaveLength(3);
   });
 
-  it('si los eventos fallan antes de terminar, sigue sondeando', () => {
-    const vistos: string[] = [];
-    let terminado = false;
-    servicio.seguir('abc').subscribe({
-      next: (lectura) => vistos.push(lectura.status),
-      complete: () => (terminado = true),
+  it('if the events fail before the end, it keeps polling', () => {
+    const seen: string[] = [];
+    let finished = false;
+    service.follow('abc').subscribe({
+      next: (reading) => seen.push(reading.status),
+      complete: () => (finished = true),
     });
-    const [fuente] = EventosFalsos.abiertos;
+    const [source] = FakeEvents.open;
 
-    fuente.emitir('job', trabajo('running'));
-    fuente.onerror?.();
-    expect(fuente.cerrado).toBe(true);
+    source.emit('job', job('running'));
+    source.onerror?.();
+    expect(source.closed).toBe(true);
 
     vi.advanceTimersByTime(0);
-    http.expectOne('/api/chat/abc').flush(trabajo('done'));
-    expect(vistos).toEqual(['running', 'done']);
-    expect(terminado).toBe(true);
+    http.expectOne('/api/chat/abc').flush(job('done'));
+    expect(seen).toEqual(['running', 'done']);
+    expect(finished).toBe(true);
   });
 });

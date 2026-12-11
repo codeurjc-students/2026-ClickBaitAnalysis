@@ -39,9 +39,9 @@ export class HistoryService {
    * Aún así lo natural es mandar `Date.toISOString()`, que ya produce UTC con
    * sufijo `Z` y no depende de nada de esto.
    */
-  pagina(filtros: HistoryQuery = {}): Observable<HistoryResult> {
+  page(filters: HistoryQuery = {}): Observable<HistoryResult> {
     return this.http.get<HistoryResult>(`${API}/history`, {
-      params: this.comoParametros(filtros),
+      params: this.asParams(filters),
     });
   }
 
@@ -56,7 +56,7 @@ export class HistoryService {
    * que un enlace guardado deja de existir con el tiempo. Quien lo consuma
    * tiene que distinguirlo de un fallo de red y decirlo con esas palabras.
    */
-  entrada(id: number): Observable<HistoryEntryResult> {
+  entry(id: number): Observable<HistoryEntryResult> {
     return this.http.get<HistoryEntryResult>(`${API}/history/${id}`);
   }
 
@@ -70,14 +70,14 @@ export class HistoryService {
    * `HttpParams` es INMUTABLE: `set` devuelve otro objeto, así que el
    * resultado hay que reasignarlo o se pierde.
    */
-  private comoParametros(filtros: HistoryQuery): HttpParams {
-    let parametros = new HttpParams();
+  private asParams(filters: HistoryQuery): HttpParams {
+    let params = new HttpParams();
 
-    for (const [nombre, valor] of Object.entries(filtros)) {
-      if (valor === null || valor === undefined || valor === '') continue;
-      parametros = parametros.set(nombre, String(valor));
+    for (const [name, value] of Object.entries(filters)) {
+      if (value === null || value === undefined || value === '') continue;
+      params = params.set(name, String(value));
     }
 
-    return parametros;
+    return params;
   }
 }

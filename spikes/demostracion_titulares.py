@@ -99,7 +99,7 @@ structlog.configure(
 )
 
 GUION = RAIZ / "docs" / "demostracion.md"
-FORMULARIO = RAIZ / "frontend" / "src" / "app" / "analisis" / "analisis-page.html"
+FORMULARIO = RAIZ / "frontend" / "src" / "app" / "analysis" / "analysis-page.html"
 
 TITULAR_AMBIGUO = "The Federal Reserve Just Held Interest Rates Steady. Here's Why"
 TITULAR_EN_ESPANOL = "No vas a creer lo que hizo este perro al ver a su dueño"

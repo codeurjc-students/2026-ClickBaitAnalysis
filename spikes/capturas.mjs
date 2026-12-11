@@ -342,7 +342,7 @@ async function capturar(nombre, descripcion, { entera = false, desde = null } = 
 
 // Analiza un titular con uno de los botones de ejemplo y devuelve el veredicto.
 async function analizar(ejemplo) {
-  await ir('/analizar', "!!document.querySelector('button[type=submit]')");
+  await ir('/analyze', "!!document.querySelector('button[type=submit]')");
   await pulsar(ejemplo);
   await evaluar("document.querySelector('button[type=submit]').click()");
   await hasta(
@@ -370,10 +370,10 @@ async function desplegarTarjetas() {
 }
 
 async function recorrerPantallas() {
-  await ir('/analizar', "!!document.querySelector('button[type=submit]')");
+  await ir('/analyze', "!!document.querySelector('button[type=submit]')");
   await capturar(
     '01-formulario',
-    'La pantalla de análisis (`/analizar`) antes de analizar: el formulario y los cuatro titulares de ejemplo.',
+    'La pantalla de análisis (`/analyze`) antes de analizar: el formulario y los cuatro titulares de ejemplo.',
   );
 
   let veredicto = await analizar('clickbait claro');
@@ -412,28 +412,28 @@ async function recorrerPantallas() {
     'El indicador de salud de la cabecera, desplegado: las APIs externas que se sondean y su estado.',
   );
 
-  await ir('/historial', "document.querySelectorAll('tbody tr').length > 0");
+  await ir('/history', "document.querySelectorAll('tbody tr').length > 0");
   await capturar(
     '07-historial',
-    'El historial (`/historial`): las entradas más recientes, de análisis y de ejecuciones sueltas.',
+    'El historial (`/history`): las entradas más recientes, de análisis y de ejecuciones sueltas.',
   );
 
-  await ir('/sistema', "document.querySelectorAll('.tool').length > 0");
+  await ir('/system', "document.querySelectorAll('.tool').length > 0");
   await capturar(
     '08-sistema',
-    'Sistema (`/sistema`): el servidor MCP conectado y el principio del catálogo de herramientas.',
+    'Sistema (`/system`): el servidor MCP conectado y el principio del catálogo de herramientas.',
   );
   await pulsar('analyze_sentiment');
   await hasta(
-    "!!document.querySelector('app-esquema-form textarea, app-esquema-form input')",
+    "!!document.querySelector('app-schema-form textarea, app-schema-form input')",
     'el formulario de la herramienta',
   );
   await evaluar(`(() => {
-    const campo = document.querySelector('app-esquema-form textarea, app-esquema-form input');
+    const campo = document.querySelector('app-schema-form textarea, app-schema-form input');
     const prototipo = Object.getPrototypeOf(campo);
     Object.getOwnPropertyDescriptor(prototipo, 'value').set.call(campo, ${JSON.stringify(TITULAR_SISTEMA)});
     campo.dispatchEvent(new Event('input', { bubbles: true }));
-    document.querySelector('app-esquema-form button[type=submit]').click();
+    document.querySelector('app-schema-form button[type=submit]').click();
   })()`);
   await hasta(
     "[...document.querySelectorAll('.tool')].some((tarjeta) => tarjeta.innerText.includes('success') || tarjeta.innerText.includes('label'))",
@@ -446,14 +446,14 @@ async function recorrerPantallas() {
     { desde: '.tool:has(button[aria-expanded=true])' },
   );
 
-  await ir('/asistente', 'document.body.innerText.length > 200');
+  await ir('/assistant', 'document.body.innerText.length > 200');
   await esperar(1500);
   const apagado = await evaluar("document.body.innerText.includes('no se puede usar')");
   await capturar(
     apagado ? '10-asistente-apagado' : '10-asistente',
     apagado
-      ? 'El asistente (`/asistente`) sin el modelo en marcha (sin sesión de GPU): explica por qué no se puede usar, en vez de ofrecer un chat que fallaría.'
-      : 'El asistente (`/asistente`) con el modelo en marcha, antes de preguntar nada.',
+      ? 'El asistente (`/assistant`) sin el modelo en marcha (sin sesión de GPU): explica por qué no se puede usar, en vez de ofrecer un chat que fallaría.'
+      : 'El asistente (`/assistant`) con el modelo en marcha, antes de preguntar nada.',
   );
 }
 
@@ -500,7 +500,7 @@ async function preguntar(pregunta, conversacion, numero) {
 }
 
 async function recorrerAsistente() {
-  await ir('/asistente', "!!document.querySelector('#mensaje')");
+  await ir('/assistant', "!!document.querySelector('#mensaje')");
   const inicio = new Date();
   let turnos = [];
   for (const conversacion of [1, 2]) {

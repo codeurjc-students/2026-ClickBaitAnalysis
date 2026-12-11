@@ -178,7 +178,7 @@ if [ "$MODO" = ejecucion ]; then
 
   paso "por https://localhost"
   echo "  GET / -> $(curl -sk -o /dev/null -w '%{http_code} %{content_type}' --max-time 10 https://localhost/)"
-  echo "  GET http:// -> $(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 http://localhost/historial)"
+  echo "  GET http:// -> $(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 http://localhost/history)"
   echo "  GET /api/health -> $(curl -sk --max-time 30 https://localhost/api/health | python3 -c 'import json, sys; salud = json.load(sys.stdin); print(salud["status"], {nombre: sonda["reachable"] for nombre, sonda in salud["integrations"].items()})')"
   echo "  POST /api/analyze, el ejemplo de la guía:"
   curl -sk --max-time 120 https://localhost/api/analyze -H 'Content-Type: application/json' \

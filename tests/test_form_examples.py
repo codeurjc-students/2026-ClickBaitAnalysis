@@ -38,11 +38,11 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "frontend" / "src" / "app" / "analysis" / "analysis-page.html"
 MEASUREMENT = ROOT / "spikes" / "ejemplos_formulario" / "medida.json"
 
-# Un botón de ejemplo: `(click)="ejemplo('…')"` y, dentro, su etiqueta. Es la
+# Un botón de ejemplo: `(click)="useExample('…')"` y, dentro, su etiqueta. Es la
 # misma expresión que usa el guion, escrita aparte a propósito: si las dos
 # lecturas de la plantilla divergieran, la primera prueba lo diría.
 BUTTON = re.compile(
-    r"""\(click\)="ejemplo\('(?P<titular>(?:[^'\\]|\\.)*)'\)"\s*>"""
+    r"""\(click\)="useExample\('(?P<titular>(?:[^'\\]|\\.)*)'\)"\s*>"""
     r"""\s*(?P<etiqueta>[^<]+?)\s*</button>"""
 )
 

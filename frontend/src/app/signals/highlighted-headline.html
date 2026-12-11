@@ -1,0 +1,24 @@
+<p class="titular" [lang]="language()">
+  @for (segment of segments(); track $index) {
+    @if (segment.category) {
+      <mark
+        [attr.data-categoria]="segment.category"
+        [title]="name(segment.category)"
+        >{{ segment.text }}</mark
+      >
+    } @else {
+      <span>{{ segment.text }}</span>
+    }
+  }
+</p>
+
+@if (categories().length) {
+  <ul class="leyenda">
+    @for (category of categories(); track category) {
+      <li>
+        <mark [attr.data-categoria]="category" aria-hidden="true"></mark>
+        {{ name(category) }}
+      </li>
+    }
+  </ul>
+}

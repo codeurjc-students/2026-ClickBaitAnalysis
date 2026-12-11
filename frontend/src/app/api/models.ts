@@ -11,7 +11,7 @@
  */
 import type { components, paths } from './schema';
 
-type Esquemas = components['schemas'];
+type Schemas = components['schemas'];
 
 // --- Análisis de un titular (POST /analyze) ---
 //
@@ -41,9 +41,9 @@ export type AnalyzeResult =
 // `AnalyzeResponse` sigue viniendo de `components` a propósito: es un esquema por
 // derecho propio, no lo que devuelve una ruta. El historial lo guarda y #129 lo
 // leerá desde ahí, sin pasar por `/analyze`.
-export type AnalyzeResponse = Esquemas['AnalyzeResponse'];
-export type SignalResult = Esquemas['SignalResult'];
-export type DimensionVerdict = Esquemas['DimensionVerdict'];
+export type AnalyzeResponse = Schemas['AnalyzeResponse'];
+export type SignalResult = Schemas['SignalResult'];
+export type DimensionVerdict = Schemas['DimensionVerdict'];
 
 // --- Formas conocidas del `data` de cada señal ---
 //
@@ -52,18 +52,18 @@ export type DimensionVerdict = Esquemas['DimensionVerdict'];
 // guardianes de `senales/datos.ts`. Lo que aportan es que esos guardianes
 // validen contra una forma DERIVADA del backend en vez de contra una copia
 // escrita a mano, que es lo que había hasta #133.
-export type SalidaLexica = Esquemas['SalidaLexica'];
-export type SalidaLineal = Esquemas['SalidaLineal'];
-export type SalidaIncoherencia = Esquemas['SalidaIncoherencia'];
-export type Etiqueta = Esquemas['Etiqueta'];
-export type Pista = Esquemas['Pista'];
+export type LexicalOutput = Schemas['LexicalOutput'];
+export type LinearOutput = Schemas['LinearOutput'];
+export type IncoherenceOutput = Schemas['IncoherenceOutput'];
+export type Label = Schemas['Label'];
+export type Cue = Schemas['Cue'];
 
 // Uniones de cadenas, no `enum` de TypeScript: al ser estructurales, comparar
 // contra un valor que no existe —`'engaño'` con eñe— no compila.
-export type Dimension = Esquemas['Dimension'];
-export type OverallVerdict = Esquemas['OverallVerdict'];
-export type SignalStatus = Esquemas['SignalStatus'];
-export type SignalType = Esquemas['SignalType'];
+export type Dimension = Schemas['Dimension'];
+export type OverallVerdict = Schemas['OverallVerdict'];
+export type SignalStatus = Schemas['SignalStatus'];
+export type SignalType = Schemas['SignalType'];
 
 // --- Catálogo de herramientas (GET /tools) ---
 //
@@ -75,10 +75,10 @@ export type CatalogResult = Tools['responses'][200]['content']['application/json
 
 // Las piezas de dentro sí vienen de `components`: son esquemas por derecho
 // propio, y llegan sueltas a los componentes que las pintan.
-export type ServerInfo = Esquemas['ServerInfo'];
-export type ServerStatus = Esquemas['ServerStatus'];
-export type ToolInfo = Esquemas['ToolInfo'];
-export type ToolModelCard = Esquemas['ToolModelCard'];
+export type ServerInfo = Schemas['ServerInfo'];
+export type ServerStatus = Schemas['ServerStatus'];
+export type ToolInfo = Schemas['ToolInfo'];
+export type ToolModelCard = Schemas['ToolModelCard'];
 
 // --- Ejecución de una herramienta (POST /tools/{name}/execute) ---
 //
@@ -93,9 +93,9 @@ export type ExecuteResult = Execute['responses'][200]['content']['application/js
 // ejecución como el `data` de una señal. Se deriva en vez de escribirlo a mano
 // para que un cambio del contrato llegue hasta aquí, y `NonNullable` porque la
 // clave es opcional en el contrato pero el servicio siempre la manda.
-export type Argumentos = NonNullable<ExecuteBody['arguments']>;
+export type Arguments = NonNullable<ExecuteBody['arguments']>;
 
-export type ExecuteStatus = Esquemas['ExecuteStatus'];
+export type ExecuteStatus = Schemas['ExecuteStatus'];
 
 // --- Historial (GET /history y GET /history/{entry_id}) ---
 //
@@ -117,10 +117,10 @@ export type HistoryEntryResult =
 
 // Piezas de dentro: la fila que se le pasa a quien la pinte, y tres valores
 // contra los que comparar.
-export type HistoryEntry = Esquemas['HistoryEntry'];
-export type HistoryKind = Esquemas['HistoryKind'];
-export type Origin = Esquemas['Origin'];
-export type RetentionPolicy = Esquemas['RetentionPolicy'];
+export type HistoryEntry = Schemas['HistoryEntry'];
+export type HistoryKind = Schemas['HistoryKind'];
+export type Origin = Schemas['Origin'];
+export type RetentionPolicy = Schemas['RetentionPolicy'];
 
 // --- Salud de las integraciones externas (GET /health) ---
 //
@@ -139,18 +139,18 @@ export type HealthResult = Health['responses'][200]['content']['application/json
 
 // El estado agregado sale de la respuesta y no de `components` porque en el
 // contrato es un enum EN LÍNEA, sin esquema propio con nombre.
-export type EstadoSalud = HealthResult['status'];
+export type HealthStatus = HealthResult['status'];
 
 // La sonda de una integración: si respondió y, si no, por qué. El `error` lo
 // redacta el backend —`HTTP 401 Unauthorized`, `ConnectTimeout`— y NO es el
 // texto de la excepción de httpx, que llevaba la URL con la clave de la API
 // dentro (#163). Sigue siendo técnico — quien lo pinte tiene que marcarlo como
 // tal, igual que hizo #130 con el `detail` de una señal caída.
-export type Sonda = Esquemas['Sonda'];
+export type Probe = Schemas['Probe'];
 
 // --- Errores de validación de FastAPI (422) ---
-export type HTTPValidationError = Esquemas['HTTPValidationError'];
-export type ValidationError = Esquemas['ValidationError'];
+export type HTTPValidationError = Schemas['HTTPValidationError'];
+export type ValidationError = Schemas['ValidationError'];
 
 // --- El asistente (POST /chat, GET /chat/{job_id} y GET /agent, #189) ---
 //
@@ -158,23 +158,23 @@ export type ValidationError = Esquemas['ValidationError'];
 // conversación sólo queda ACEPTADA, y lo que la cuenta se sondea aparte.
 type Chat = paths['/chat']['post'];
 export type ChatBody = Chat['requestBody']['content']['application/json'];
-export type ChatAceptada = Chat['responses'][202]['content']['application/json'];
+export type ChatAccepted = Chat['responses'][202]['content']['application/json'];
 
-type ChatLectura = paths['/chat/{job_id}']['get'];
-export type ChatJob = ChatLectura['responses'][200]['content']['application/json'];
+type ChatRead = paths['/chat/{job_id}']['get'];
+export type ChatJob = ChatRead['responses'][200]['content']['application/json'];
 
-type Agente = paths['/agent']['get'];
-export type AgentInfo = Agente['responses'][200]['content']['application/json'];
+type Agent = paths['/agent']['get'];
+export type AgentInfo = Agent['responses'][200]['content']['application/json'];
 /** De qué modelo, de qué día y sobre qué commit son las respuestas grabadas (#265). */
-export type InfoGrabacion = NonNullable<AgentInfo['recording']>;
+export type RecordingInfo = NonNullable<AgentInfo['recording']>;
 
 // Piezas de dentro. Los pasos son una unión con discriminante (`kind`), así
 // que se distinguen sin guardián: el contrato ya dice qué forma tiene cada uno.
 // El `data` de una herramienta, en cambio, sigue siendo libre, y se comprueba.
-export type PasoDeLaTraza = ChatJob['steps'][number];
-export type PasoModelo = Esquemas['PasoModelo'];
-export type PasoHerramienta = Esquemas['PasoHerramientaPublicado'];
-export type Turno = Esquemas['Turno'];
-export type ChatOutcome = Esquemas['ChatOutcome'];
-export type LiveRound = Esquemas['LiveRound'];
-export type Disponibilidad = Esquemas['Disponibilidad'];
+export type TraceStep = ChatJob['steps'][number];
+export type ModelStep = Schemas['ModelStep'];
+export type ToolStep = Schemas['PublishedToolStep'];
+export type Turn = Schemas['Turn'];
+export type ChatOutcome = Schemas['ChatOutcome'];
+export type LiveRound = Schemas['LiveRound'];
+export type Availability = Schemas['Availability'];

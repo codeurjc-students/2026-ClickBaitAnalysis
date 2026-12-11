@@ -1,0 +1,35 @@
+<section class="veredicto">
+  <h2>{{ verdict() }}</h2>
+
+  <app-highlighted-headline [headline]="analysis().headline" [cues]="cues()" [language]="language()" />
+
+  <ul class="dimensiones">
+    @for (porDimension of analysis().dimensions; track porDimension.dimension) {
+      <li>
+        {{ dimension(porDimension.dimension) }}: {{ summary(porDimension) }}
+      </li>
+    }
+  </ul>
+</section>
+
+<h2 class="seccion">Señales contrastadas ({{ analysis().signals.length }})</h2>
+
+<!-- Índice compacto, y lo es porque la pastilla usa el nombre CORTO: con el
+     `label` entero una sola ocupaba 531 px de 1024 (medido en #130). El
+     nombre completo está en la tarjeta, dos dedos más abajo. -->
+<ul class="pastillas">
+  @for (signal of analysis().signals; track signal.name) {
+    <li
+      class="pastilla"
+      [class.atenuada]="!succeeded(signal)"
+      [attr.data-tipo]="signal.type"
+    >
+      <strong>{{ shortName(signal) }}</strong>
+      <span>{{ state(signal) }}</span>
+    </li>
+  }
+</ul>
+
+@for (signal of analysis().signals; track signal.name) {
+  <app-signal-card [signal]="signal" />
+}

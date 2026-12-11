@@ -6,11 +6,11 @@ import {
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
-import type { AgentInfo, Disponibilidad } from './api/models';
+import type { AgentInfo, Availability } from './api/models';
 import { App } from './app';
 
 /** Lo que responde `GET /agent`, con el estado que se diga. */
-function agente(status: Disponibilidad['status']): AgentInfo {
+function agent(status: Availability['status']): AgentInfo {
   return {
     availability: { status, detail: 'Motivo publicable.', model: 'qwen3.5:27b' },
     model_card: {
@@ -27,10 +27,10 @@ function agente(status: Disponibilidad['status']): AgentInfo {
 }
 
 /** Las pestañas de la cabecera, con su texto y su destino. */
-function pestanasDe(html: HTMLElement) {
-  return [...html.querySelectorAll('.nav a')].map((enlace) => ({
-    texto: enlace.textContent?.trim(),
-    destino: enlace.getAttribute('href'),
+function tabsOf(html: HTMLElement) {
+  return [...html.querySelectorAll('.nav a')].map((link) => ({
+    text: link.textContent?.trim(),
+    destination: link.getAttribute('href'),
   }));
 }
 
@@ -52,11 +52,11 @@ describe('App', () => {
     }).compileComponents();
   });
 
-  it('se crea', () => {
+  it('is created', () => {
     expect(TestBed.createComponent(App).componentInstance).toBeTruthy();
   });
 
-  it('pinta la cabecera con la marca', async () => {
+  it('renders the header with the brand', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
 
@@ -72,61 +72,61 @@ describe('App', () => {
   //
   // La del asistente aparece si está CONFIGURADO, aunque esté apagado: la
   // pantalla explica entonces que se enciende bajo demanda (R6.14, #191).
-  it('enseña una pestaña por cada pantalla que existe', async () => {
+  it('shows one tab per existing screen', async () => {
     const fixture = TestBed.createComponent(App);
     TestBed.inject(HttpTestingController)
       .expectOne('/api/agent')
-      .flush(agente('unreachable'));
+      .flush(agent('unreachable'));
     await fixture.whenStable();
 
-    expect(pestanasDe(fixture.nativeElement as HTMLElement)).toEqual([
-      { texto: 'Asistente', destino: '/asistente' },
-      { texto: 'Analizar', destino: '/analizar' },
-      { texto: 'Historial', destino: '/historial' },
-      { texto: 'Sistema', destino: '/sistema' },
+    expect(tabsOf(fixture.nativeElement as HTMLElement)).toEqual([
+      { text: 'Asistente', destination: '/assistant' },
+      { text: 'Analizar', destination: '/analyze' },
+      { text: 'Historial', destination: '/history' },
+      { text: 'Sistema', destination: '/system' },
     ]);
   });
 
   // R6.10: el asistente se ofrece «cuando esté configurado». Sin él, una
   // pestaña que sólo lleva a explicarlo no sirve de nada.
-  it('sin asistente configurado no enseña su pestaña', async () => {
+  it('without a configured assistant it does not show its tab', async () => {
     const fixture = TestBed.createComponent(App);
     TestBed.inject(HttpTestingController)
       .expectOne('/api/agent')
-      .flush(agente('not_configured'));
+      .flush(agent('not_configured'));
     await fixture.whenStable();
 
-    const pestanas = pestanasDe(fixture.nativeElement as HTMLElement);
-    expect(pestanas.map((pestana) => pestana.texto)).toEqual([
+    const tabs = tabsOf(fixture.nativeElement as HTMLElement);
+    expect(tabs.map((tab) => tab.text)).toEqual([
       'Analizar',
       'Historial',
       'Sistema',
     ]);
   });
 
-  it('si no se puede preguntar por el asistente, tampoco la enseña', async () => {
+  it('if the assistant cannot be asked about, it does not show it either', async () => {
     const fixture = TestBed.createComponent(App);
     TestBed.inject(HttpTestingController)
       .expectOne('/api/agent')
       .flush(null, { status: 502, statusText: 'Bad Gateway' });
     await fixture.whenStable();
 
-    const pestanas = pestanasDe(fixture.nativeElement as HTMLElement);
-    expect(pestanas.some((pestana) => pestana.texto === 'Asistente')).toBe(false);
+    const tabs = tabsOf(fixture.nativeElement as HTMLElement);
+    expect(tabs.some((tab) => tab.text === 'Asistente')).toBe(false);
   });
 
   // El indicador va en la cabecera pero FUERA del `nav`: no es un destino, y
   // dentro se anunciaría como una pestaña más a quien navegue por landmarks.
-  it('lleva el indicador de salud en la cabecera, fuera de la navegación', async () => {
+  it('has the health indicator in the header, outside the navigation', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
 
     const html = fixture.nativeElement as HTMLElement;
-    expect(html.querySelector('.cabecera app-indicador-salud')).not.toBeNull();
-    expect(html.querySelector('.nav app-indicador-salud')).toBeNull();
+    expect(html.querySelector('.cabecera app-health-indicator')).not.toBeNull();
+    expect(html.querySelector('.nav app-health-indicator')).toBeNull();
   });
 
-  it('deja un hueco donde el router pinta la pantalla', async () => {
+  it('leaves a slot where the router renders the screen', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
 

@@ -1,0 +1,145 @@
+<article
+  class="tarjeta"
+  [class.atenuada]="dimmed()"
+  [attr.data-tipo]="signal().type"
+>
+  <button
+    type="button"
+    class="cabecera"
+    (click)="toggle()"
+    [attr.aria-expanded]="open()"
+  >
+    <strong>{{ name(signal()) }}</strong>
+    <span class="badge">{{ signal().type }}</span>
+    <span class="estado">{{ state(signal()) }}</span>
+    <span class="chevron" aria-hidden="true">{{ open() ? '▾' : '▸' }}</span>
+  </button>
+
+  @if (dimmed()) {
+    <p class="motivo">
+      <!--
+        Un solo caso desde #89. Antes el `detail` de una señal caída era texto
+        técnico —«HTTP error: 400 - {"error":"Model not supported by provider
+        hf-inference"}»—, y R6.7 prohíbe volcar eso como único mensaje: se le
+        anteponía «Esta señal no llegó a ejecutarse» y se marcaba el volcado
+        como lo que era. Ahora el backend publica una frase que se entiende —«La
+        señal tardó demasiado en responder»— y el detalle técnico va al log del
+        servidor, así que anteponer nada sería decir dos veces lo mismo. Igual
+        que en `not_applicable`, donde el detalle ya se entendía.
+      -->
+      {{ signal().detail }}
+    </p>
+  } @else if (open()) {
+    <!--
+      Lo que su guardián rechaza se enseña en crudo, también en una señal
+      conocida: el `data` es libre y el historial guarda otras versiones.
+    -->
+    @switch (signal().name) {
+      @case ('detect_clickbait_lexical') {
+        @if (lexical(); as data) {
+          <p class="resumen">{{ data.score }} pistas encontradas</p>
+          <ul class="pistas">
+            @for (cue of data.matches; track $index) {
+              <li [attr.data-categoria]="cue.category">
+                {{ category(cue.category) }}: {{ cue.cue }}
+              </li>
+            }
+          </ul>
+          <!--
+            La regla sale del umbral que viaja con el resultado (#93), no de una
+            copia aquí (#116): con otro umbral, «¿disparó algún cue?» sería falso
+            junto a las mismas pistas. Lo guardado antes de #93 no lo trae, y
+            entonces no se afirma ninguna.
+          -->
+          <p class="nota">
+            Las pistas SON la explicación.
+            @if (data.threshold === 1) {
+              El veredicto es exactamente «¿disparó algún cue?».
+            } @else if (data.threshold !== undefined) {
+              El veredicto es «¿hay al menos {{ formatNumber(data.threshold, 0) }}
+              pistas?».
+            }
+          </p>
+        } @else {
+          <pre class="crudo">{{ raw() }}</pre>
+        }
+      }
+      @case ('detect_clickbait_linear') {
+        @if (linear(); as data) {
+          <p class="resumen">probabilidad {{ formatNumber(data.probability) }}</p>
+          <ul class="cues">
+            @for (cue of data.top_cues; track cue[0]) {
+              <!--
+                Desde #78 un rasgo es una palabra del titular o un patrón con
+                nombre de máquina (`<leading_number>`), que se lee en
+                castellano y en cursiva para no confundirlo con una palabra. La
+                palabra va en el idioma del titular, que el lineal analiza en
+                inglés y, desde #231, en español; lo guardado antes de #230 no
+                lo dice, y entonces era inglés.
+              -->
+              @let legible = feature(cue[0]);
+              <li>
+                <span
+                  class="cue"
+                  [class.cue--patron]="legible.pattern"
+                  [attr.lang]="legible.pattern ? null : (data.language ?? 'en')"
+                  >{{ legible.text }}</span
+                >
+                <span
+                  class="barra"
+                  [class.contra]="cue[1] < 0"
+                  [style.width.%]="cueWidth(cue[1])"
+                ></span>
+                <span class="peso">{{ formatNumber(cue[1]) }}</span>
+              </li>
+            }
+          </ul>
+          <!--
+            El umbral, del que viaja con el resultado (#231), como el del
+            léxico: lo guardado antes votaba con un 0,5 que no traía, y
+            entonces no se afirma ninguno.
+          -->
+          <p class="nota">
+            Los pesos SON la explicación: rojo empuja a clickbait, verde en
+            contra.
+            @if (data.threshold !== undefined) {
+              Es clickbait desde una probabilidad de
+              {{ formatNumber(data.threshold) }}.
+            }
+          </p>
+        } @else {
+          <pre class="crudo">{{ raw() }}</pre>
+        }
+      }
+      @case ('detect_clickbait_incoherence') {
+        @if (incoherence(); as data) {
+          <p class="resumen">similitud {{ formatNumber(data.similarity) }}</p>
+          <div class="medidor">
+            <span [style.width.%]="percentage(data.similarity)"></span>
+          </div>
+          <p class="nota">
+            Decisión transparente —un umbral— sobre un rasgo opaco (embeddings).
+            @if (data.threshold !== undefined) {
+              Umbral {{ formatNumber(data.threshold) }}.
+            }
+          </p>
+        } @else {
+          <pre class="crudo">{{ raw() }}</pre>
+        }
+      }
+      @default {
+        @if (label(); as data) {
+          <p class="resumen">
+            {{ data.label }} · confianza {{ formatNumber(data.score) }}
+          </p>
+          <div class="medidor">
+            <span [style.width.%]="percentage(data.score)"></span>
+          </div>
+          <p class="nota">Caja negra: sin explicación intrínseca.</p>
+        } @else {
+          <pre class="crudo">{{ raw() }}</pre>
+        }
+      }
+    }
+  }
+</article>

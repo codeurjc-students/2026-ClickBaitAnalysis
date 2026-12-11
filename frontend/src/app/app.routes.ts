@@ -16,53 +16,53 @@ import { Routes } from '@angular/router';
  * pantalla a propósito — lo único distinto es de dónde sale el resultado.
  */
 export const routes: Routes = [
-  { path: '', pathMatch: 'full', redirectTo: 'analizar' },
+  { path: '', pathMatch: 'full', redirectTo: 'analyze' },
   {
-    path: 'analizar',
+    path: 'analyze',
     title: 'Analizar un titular · ClickBait Analysis',
     // `loadComponent` y no un import normal: la pantalla se descarga cuando se
     // visita. Con una sola ruta daba igual; con la de Sistema detrás ya no, y
     // se ve en el empaquetado (21,69 kB en su propio fragmento).
     loadComponent: () =>
-      import('./analisis/analisis-page').then((modulo) => modulo.AnalisisPage),
+      import('./analysis/analysis-page').then((module) => module.AnalysisPage),
   },
   {
-    // El id llega como `input()` de `AnalisisPage`, no como parámetro leído
+    // El id llega como `input()` de `AnalysisPage`, no como parámetro leído
     // a mano. La pantalla es la MISMA: sólo cambia de dónde sale el
     // análisis, y por eso #127 la dejó recibiendo el resultado como estado
     // en vez de calcularlo en el sitio.
-    path: 'analisis/:id',
+    path: 'analysis/:id',
     title: 'Análisis guardado · ClickBait Analysis',
     loadComponent: () =>
-      import('./analisis/analisis-page').then((modulo) => modulo.AnalisisPage),
+      import('./analysis/analysis-page').then((module) => module.AnalysisPage),
   },
   {
     // Existe aunque no haya asistente configurado: quien llegue por la URL
     // encuentra la explicación de por qué no está, no un 404 (R6.14). El
     // enlace de la cabecera, en cambio, sólo aparece si está configurado.
-    path: 'asistente',
+    path: 'assistant',
     title: 'Asistente · ClickBait Analysis',
     loadComponent: () =>
-      import('./asistente/asistente-page').then((modulo) => modulo.AsistentePage),
+      import('./assistant/assistant-page').then((module) => module.AssistantPage),
   },
   {
-    path: 'historial',
+    path: 'history',
     title: 'Historial · ClickBait Analysis',
     loadComponent: () =>
-      import('./historial/historial-page').then(
-        (modulo) => modulo.HistorialPage,
+      import('./history/history-page').then(
+        (module) => module.HistoryPage,
       ),
   },
   {
-    path: 'sistema',
+    path: 'system',
     title: 'Sistema · ClickBait Analysis',
     // Aquí sí se nota la carga diferida que #126 dejó preparada: esta pantalla
     // arrastra el formulario generado y no la necesita quien sólo analiza.
     loadComponent: () =>
-      import('./sistema/sistema-page').then((modulo) => modulo.SistemaPage),
+      import('./system/system-page').then((module) => module.SystemPage),
   },
   // Cualquier otra cosa a la pantalla que existe. Cuando haya más rutas esto
   // debería ser un 404 de verdad, que es información; hoy sería una pantalla
   // vacía para decir lo mismo.
-  { path: '**', redirectTo: 'analizar' },
+  { path: '**', redirectTo: 'analyze' },
 ];
