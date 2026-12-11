@@ -19,7 +19,7 @@ Lo que no se deduce leyéndolo:
   o una etiqueta que cambian no pasan.
 - **La consulta se busca por el ÚLTIMO turno del usuario**, no por la
   conversación entera: la pantalla recorta el historial quitando los turnos más
-  antiguos (`historialQueCabe`), y empezar una conversación nueva a mitad
+  antiguos (`historyThatFits`), y empezar una conversación nueva a mitad
   dejaría sin reproducir los turnos 2 y 3. Lo que se narra se comprueba igual.
 - **La vuelta se cuenta por las respuestas del modelo desde ese turno**: las
   que piden herramientas y la vacía o cortada a la que sigue `ASK_FOR_ANSWER`

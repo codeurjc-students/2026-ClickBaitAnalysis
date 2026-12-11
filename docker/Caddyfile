@@ -54,7 +54,7 @@
 
 	# Lo que no es de la API es la SPA. Si la ruta no es un fichero, se sirve
 	# index.html sin cambiar la URL, y el router de Angular decide: así recargar
-	# /historial no da 404. Efecto secundario: un .js que no existe también
+	# /history no da 404. Efecto secundario: un .js que no existe también
 	# devuelve index.html con 200.
 	handle {
 		root * /srv

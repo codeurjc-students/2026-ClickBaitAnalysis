@@ -530,7 +530,7 @@ def _build(
 
     ``label`` se añadió en #133 por el mismo motivo que ya viajaban los otros dos:
     para que la interfaz no tenga que saber cómo se llama cada señal. Antes lo
-    sabía, en un diccionario propio de ``vocabulario.ts`` que nadie vigilaba —
+    sabía, en un diccionario propio de ``vocabulary.ts`` que nadie vigilaba —
     renombrar una señal aquí no rompía ningún test, sólo hacía que la pantalla
     pintara el id crudo. Es la forma exacta del fallo de #116.
 

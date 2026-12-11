@@ -6,7 +6,7 @@ import { validationDetail, limitMessage, NO_RESPONSE } from '../api/errors';
  * Traduce el fallo a algo que se pueda leer (R6.7).
  *
  * Los mensajes son de ESTA pantalla: hablan de analizar un titular. Lo que se
- * lee del cuerpo, y el caso de que no conteste nadie, viven en `api/errores.ts`
+ * lee del cuerpo, y el caso de que no conteste nadie, viven en `api/errors.ts`
  * porque los comparte con el catálogo, que dice otras cosas de lo mismo.
  */
 export function errorMessage(failure: HttpErrorResponse): string {

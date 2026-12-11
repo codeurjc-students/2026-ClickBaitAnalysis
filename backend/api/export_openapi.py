@@ -45,7 +45,7 @@ DESTINATION = ROOT / "frontend" / "openapi.json"
 # `SignalResult.data` es un diccionario libre A PROPÓSITO, para no perder
 # información y para que quepan señales que todavía no existen. El precio lo paga
 # quien lo consume, y lo estaba pagando DOS veces: estos `TypedDict` aquí, y
-# cuatro interfaces escritas a mano en `frontend/analisis/datos.ts`. Las mismas
+# cuatro interfaces escritas a mano en `frontend/analysis/data.ts`. Las mismas
 # formas, dos lenguajes, ningún vínculo — y ninguno de los dos guardianes del CI
 # veía esa duplicación.
 #

@@ -52,13 +52,13 @@ export class AnalysisPage {
    * siga viendo el análisis directamente. Puede ser `null` —el registro falla y
    * el análisis sigue siendo válido—, así que nada puede depender de él.
    *
-   * Hoy no se pinta: existe para que la futura ruta `/analisis/:id` sea
+   * Hoy no se pinta: existe para que la futura ruta `/analysis/:id` sea
    * aditiva, que es como #127 dejó preparado este componente.
    */
   readonly analysisId = signal<number | null>(null);
 
   /**
-   * Id de la entrada que se está viendo, cuando se llega por `/analisis/:id`.
+   * Id de la entrada que se está viendo, cuando se llega por `/analysis/:id`.
    *
    * Llega del ROUTER y no de un padre: lo enlaza `withComponentInputBinding()`
    * en `app.config.ts`. Sin id, la pantalla es el formulario de siempre.
@@ -81,7 +81,7 @@ export class AnalysisPage {
 
   constructor() {
     // Un `effect` y no una carga en el constructor porque el id puede CAMBIAR
-    // sin que el componente se destruya: navegar de /analisis/28 a /analisis/29
+    // sin que el componente se destruya: navegar de /analysis/28 a /analysis/29
     // reutiliza esta instancia, y el constructor no se ejecuta otra vez.
     effect(() => {
       const identifier = this.id();
@@ -167,7 +167,7 @@ export class AnalysisPage {
 
   newAnalysis(): void {
     // Viendo algo guardado, volver al formulario es CAMBIAR DE RUTA: limpiar
-    // las señales dejaría la URL diciendo /analisis/29 sobre una pantalla
+    // las señales dejaría la URL diciendo /analysis/29 sobre una pantalla
     // vacía, y recargar traería de vuelta el análisis viejo.
     if (this.savedAt()) {
       void this.router.navigate(['/analyze']);

@@ -267,7 +267,7 @@ describe('AnalysisPage', () => {
     expect(page.form.controls.headline.value).toBe('');
   });
 
-  // ----- Recuperar un análisis guardado (/analisis/:id) -----
+  // ----- Recuperar un análisis guardado (/analysis/:id) -----
 
   /**
    * La entrada tal como la sirve `GET /history/{id}`: el payload es la

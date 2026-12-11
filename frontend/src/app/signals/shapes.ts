@@ -1,5 +1,5 @@
 /**
- * Las formas de un análisis que las piezas de `senales/` saben pintar.
+ * Las formas de un análisis que las piezas de `signals/` saben pintar.
  *
  * Son más anchas que las del contrato a propósito, porque lo que se pinta
  * llega de DOS orígenes: el análisis recién hecho, que llega con el contrato de
@@ -86,7 +86,7 @@ function esDimension(dimension: SavedDimension | null): boolean {
  * `as AnalyzeResponse` sobre él está descartado por decisión escrita: sería una
  * afirmación sobre datos guardados cuando el contrato era otro.
  *
- * Es el mismo trabajo que hacen los guardianes de `datos.ts` con el `data` de
+ * Es el mismo trabajo que hacen los guardianes de `data.ts` con el `data` de
  * una señal, un nivel más arriba.
  *
  * Devuelve `null` también para las entradas de tipo `tool`, que guardan un

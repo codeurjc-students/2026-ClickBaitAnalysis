@@ -284,7 +284,7 @@ async def post_execute(name: str, request: ExecuteRequest) -> ExecuteResponse:
         ) from None
     except InvalidArguments as exc:
         # Con la forma de FastAPI, que es la que publica el contrato
-        # (`HTTPValidationError`) y la única que lee `detalleDeValidacion`.
+        # (`HTTPValidationError`) y la única que lee `validationDetail`.
         # Hasta la revisión de antes de congelar salía como cadena, y Sistema
         # enseñaba la frase genérica sin decir qué argumento no encajaba.
         raise HTTPException(
@@ -444,7 +444,7 @@ async def get_history_entry(entry_id: int) -> HistoryEntry:
     las señales remotas no son deterministas.
 
     Habilita volver a un resultado desde el historial (#129) y una futura ruta
-    `/analisis/:id` en la SPA, que #127 dejó preparada: su bloque de resultados
+    `/analysis/:id` en la SPA, que #127 dejó preparada: su bloque de resultados
     recibe el análisis como entrada, así que esa pantalla sólo tendría que
     resolverlo desde aquí y alimentar al mismo componente.
 

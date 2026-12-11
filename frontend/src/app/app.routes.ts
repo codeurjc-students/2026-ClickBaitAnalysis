@@ -10,7 +10,7 @@ import { Routes } from '@angular/router';
  * la navegación. El formulario se pliega en su sitio y el «Nuevo análisis» pasa
  * de navegar a restablecer.
  *
- * Con #133 hecha, `/analisis/:id` se AÑADIÓ sin tocar nada de lo demás, como
+ * Con #133 hecha, `/analysis/:id` se AÑADIÓ sin tocar nada de lo demás, como
  * estaba previsto: resuelve la entrada del historial y alimenta al mismo
  * componente, que ya recibía el análisis como estado. Las dos rutas comparten
  * pantalla a propósito — lo único distinto es de dónde sale el resultado.

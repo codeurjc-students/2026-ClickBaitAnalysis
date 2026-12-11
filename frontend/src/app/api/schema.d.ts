@@ -180,7 +180,7 @@ export interface paths {
          *     las señales remotas no son deterministas.
          *
          *     Habilita volver a un resultado desde el historial (#129) y una futura ruta
-         *     `/analisis/:id` en la SPA, que #127 dejó preparada: su bloque de resultados
+         *     `/analysis/:id` en la SPA, que #127 dejó preparada: su bloque de resultados
          *     recibe el análisis como entrada, así que esa pantalla sólo tendría que
          *     resolverlo desde aquí y alimentar al mismo componente.
          *

@@ -221,7 +221,7 @@ button:focus-visible {
 }
 
 /* La insignia dice el tipo y lo dice CON SU COLOR, igual que el borde. Es lo
-   que `senal-card` ya hacía; tenerlo de dos maneras según la pantalla era la
+   que `signal-card` ya hacía; tenerlo de dos maneras según la pantalla era la
    incoherencia. */
 .ficha[data-tipo='interpretable'] .badge {
   background: var(--interpretable-fondo);

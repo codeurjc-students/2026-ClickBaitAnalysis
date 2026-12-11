@@ -12,7 +12,7 @@
  * **Lo que NO reconoce se marca `desconocido` y se enseña en crudo**, en vez de
  * omitirlo. Omitir un campo mandaría un cuerpo incompleto y el 422 llegaría sin
  * explicación posible; enseñarlo feo dice la verdad — la misma regla que el
- * `@default` de `senal-card` con las señales que no conoce.
+ * `@default` de `signal-card` con las señales que no conoce.
  *
  * El subconjunto cubre lo que publican las doce tools de hoy, comprobado contra
  * los esquemas reales: ocho `string`, tres opcionales como

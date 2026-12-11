@@ -5,9 +5,9 @@ import { validationDetail, limitMessage, NO_RESPONSE } from '../api/errors';
 /**
  * Traduce el fallo de una pregunta al asistente a algo que se pueda leer (R6.7).
  *
- * Los mensajes son de ESTA pantalla, como los de `analisis/errores.ts`: lo que
+ * Los mensajes son de ESTA pantalla, como los de `analysis/errors.ts`: lo que
  * se lee del cuerpo, y el caso de que no conteste nadie, viven en
- * `api/errores.ts`.
+ * `api/errors.ts`.
  */
 export function chatMessage(failure: HttpErrorResponse): string {
   if (failure.status === 0) return NO_RESPONSE;

@@ -41,7 +41,7 @@ const DEFAULT_WAIT_MS = 5000;
  * poder falsearlo en las pruebas: jsdom no lo tiene, y sin él se sondea.
  */
 export const EVENT_SOURCE = new InjectionToken<typeof EventSource | undefined>(
-  'FUENTE_DE_EVENTOS',
+  'EVENT_SOURCE',
   { providedIn: 'root', factory: () => globalThis.EventSource },
 );
 

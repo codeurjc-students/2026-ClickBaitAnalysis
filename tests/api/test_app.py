@@ -287,7 +287,7 @@ def test_the_data_shapes_are_published_as_schemas():
     """El `data` sigue sin tipo, pero sus formas conocidas ya no se copian a mano.
 
     Antes de #133 vivían dos veces —`outputs.py` en Python y cuatro interfaces
-    escritas a mano en `datos.ts`— sin ningún vínculo entre ellas.
+    escritas a mano en `data.ts`— sin ningún vínculo entre ellas.
     """
     schemas = json.loads(contract())["components"]["schemas"]
 

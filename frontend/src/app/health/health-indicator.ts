@@ -43,7 +43,7 @@ const EXPLANATIONS: Record<IndicatorState, string> = {
  *
  * Con recurso al original: `integrations` es un diccionario ABIERTO, así que
  * una integración nueva llega sin pasar por aquí y se enseña con su clave en
- * crudo. Es el mismo criterio que el `@default` de `senal-card` — lo
+ * crudo. Es el mismo criterio que el `@default` de `signal-card` — lo
  * desconocido **se ve**, aunque se vea feo; omitirlo sería mentir sobre lo que
  * se sondeó.
  */
@@ -66,7 +66,7 @@ interface IntegrationProbe {
  * **Por qué en la cabecera y no en la pantalla de Sistema.** Sistema responde
  * «qué está conectado», que es lo que el sistema *es*; esto responde «qué
  * funciona ahora mismo», que cambia solo. Y sobre todo: la pregunta surge al
- * ver fallar algo en `/analizar` o en el historial, así que la respuesta tiene
+ * ver fallar algo en `/analyze` o en el historial, así que la respuesta tiene
  * que estar a la vista desde cualquier pantalla, no a dos clics.
  *
  * **Lo que NO cubre, y está escrito en la propia pastilla al desplegarla:** el

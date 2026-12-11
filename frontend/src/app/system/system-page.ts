@@ -111,7 +111,7 @@ function normalize(text: string): string {
  *
  * **No es un lanzador.** Se puede ejecutar una herramienta suelta porque hace
  * falta para probar una señal sin pasar por el análisis completo, pero el
- * camino normal del producto es `/analizar`.
+ * camino normal del producto es `/analyze`.
  */
 @Component({
   selector: 'app-system-page',
@@ -234,7 +234,7 @@ export class SystemPage {
    *
    * Los diez de `detect_clickbait` tapaban las otras cuatro señales. No se
    * recortan —son los límites MEDIDOS, que es el motivo de que la ficha
-   * exista—, se pliegan: el mismo patrón que `senal-card` con las opacas.
+   * exista—, se pliegan: el mismo patrón que `signal-card` con las opacas.
    */
   limitsOf(key: string, limits: string[]): string[] {
     if (this.openCard() === key) return limits;

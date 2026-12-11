@@ -125,7 +125,7 @@ describe('HealthIndicator', () => {
 
   // `integrations` es un diccionario abierto: una integración que el frontend
   // no conoce se enseña con su clave en crudo en vez de desaparecer. Mismo
-  // criterio que el `@default` de `senal-card`.
+  // criterio que el `@default` de `signal-card`.
   it('shows raw an integration it cannot name', async () => {
     const html = await mount({
       status: 'ok',

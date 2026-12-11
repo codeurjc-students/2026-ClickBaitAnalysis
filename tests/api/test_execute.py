@@ -265,7 +265,7 @@ def test_with_the_only_server_down_it_is_a_503_with_a_public_sentence(monkeypatc
 
 def test_the_422_has_the_shape_the_contract_publishes(monkeypatch):
     """El contrato publica el 422 como `HTTPValidationError`, con `detail` como
-    lista, y se respondía con una cadena. `detalleDeValidacion`, en el
+    lista, y se respondía con una cadena. `validationDetail`, en el
     frontend, sólo lee la lista, así que Sistema enseñaba siempre la frase
     genérica, sin decir qué argumento no encajaba. Lo vio la revisión de antes
     de congelar: ninguna prueba HTTP vigilaba este 422."""

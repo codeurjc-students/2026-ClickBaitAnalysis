@@ -32,7 +32,7 @@ export class App {
   constructor() {
     // Una sola vez, al cargar. Saber que no hay nadie escuchando cuesta
     // 0,2 ms (#181), y si la consulta falla la pestaña se queda oculta: la
-    // pantalla sigue en `/asistente` para quien llegue por la URL.
+    // pantalla sigue en `/assistant` para quien llegue por la URL.
     inject(ChatService)
       .agent()
       .pipe(takeUntilDestroyed(inject(DestroyRef)))

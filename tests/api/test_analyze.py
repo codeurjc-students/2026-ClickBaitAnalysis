@@ -579,7 +579,7 @@ async def test_the_readable_label_comes_from_the_card(fake_signals):
     """El `label` viaja desde la ficha, y esto es lo que impide que se copie.
 
     Antes de #133 la interfaz mantenía su propio diccionario de nombres en
-    `vocabulario.ts`. Renombrar una señal aquí no rompía nada: sólo hacía que la
+    `vocabulary.ts`. Renombrar una señal aquí no rompía nada: sólo hacía que la
     pantalla pintara el id crudo, en silencio. Es la forma exacta de #116, y este
     test es lo que la cierra — se compara contra la ficha, no contra una cadena
     escrita a mano, así que cambiar el nombre en un sitio no puede desalinearlos.

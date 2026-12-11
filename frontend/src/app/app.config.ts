@@ -10,7 +10,7 @@ export const appConfig: ApplicationConfig = {
     // `input()` que se llame igual. La alternativa —inyectar
     // `ActivatedRoute` y leer el snapshot— no se entera de que el id
     // cambie sin destruir el componente, que es lo que pasa al ir de
-    // /analisis/28 a /analisis/29.
+    // /analysis/28 a /analysis/29.
     provideRouter(routes, withComponentInputBinding()),
     // Sin esto, inyectar `HttpClient` lanza `NullInjectorError` en EJECUCIÓN, no
     // al compilar: la pantalla se monta y revienta al pulsar Analizar.

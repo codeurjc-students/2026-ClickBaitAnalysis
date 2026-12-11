@@ -3,7 +3,7 @@
  * paso de la traza y qué historial se manda con la siguiente pregunta (#191),
  * y qué se guarda para que la conversación sobreviva a recargar (#209).
  *
- * Suelto, como `sistema/campos.ts`, para probarlo con datos y sin montar un
+ * Suelto, como `system/fields.ts`, para probarlo con datos y sin montar un
  * componente.
  */
 import type { ChatJob, TraceStep, Turn } from '../api/models';
@@ -170,7 +170,7 @@ export function stepView(step: TraceStep): StepView {
  * también `language` en lo guardado antes de #263.
  *
  * Por la FORMA y no por el nombre de la herramienta, como los guardianes de
- * `senales/datos.ts`: una fuente de noticias nueva se pintaría igual, y una
+ * `signals/data.ts`: una fuente de noticias nueva se pintaría igual, y una
  * lista de otra cosa —las fichas de `describe_models`— no pasa por aquí.
  */
 export function asNews(data: unknown): NewsItem[] | null {
